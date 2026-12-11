@@ -1462,11 +1462,16 @@ def host() -> int:
         client.api.call(
             "POST", "/v1/game/load", {"path": str(world), "onlineMode": mode}
         )
-        client.wait_joined(600)
-        lobby = re.findall(r"Hosting the game (\d+)", client.text())
-        log(
-            f"Hosting lobby {lobby[-1] if lobby else '?'} ({mode}), touch {stop_file} to stop"
-        )
+        # The host needs no character, the lobby is up once the plugin says so
+        lobby = []
+        deadline = time.monotonic() + 600
+        while not lobby:
+            if not client.alive() or time.monotonic() > deadline:
+                log("The host did not start hosting")
+                return 1
+            time.sleep(3)
+            lobby = re.findall(r"Hosting the game (\d+)", client.text())
+        log(f"Hosting lobby {lobby[-1]} ({mode}), touch {stop_file} to stop")
         while not stop_file.exists():
             if not client.alive():
                 log("The host exited")
