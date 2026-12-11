@@ -4,6 +4,7 @@ using System.Threading;
 using HarmonyLib;
 using Shared.Config;
 using Shared.Logging;
+using Shared.Network;
 using Shared.Patches;
 using Shared.Plugin;
 using VRage.FileSystem;
@@ -23,7 +24,7 @@ namespace ServerPlugin;
 // ReSharper disable once UnusedType.Global
 public class Plugin : IPlugin, ICommonPlugin
 {
-    public const string Name = "PluginTemplate";
+    public const string Name = "NetworkStabilizer";
     public static Plugin Instance { get; private set; }
 
     public long Tick { get; private set; }
@@ -33,7 +34,7 @@ public class Plugin : IPlugin, ICommonPlugin
     private static readonly IPluginLogger Logger = new PluginLogger(Name);
 
     public IPluginConfig Config => config?.Data;
-    private PersistentConfig<PluginConfig> config;
+    private PersistentConfig<ServerConfig> config;
     private static readonly string ConfigFileName = $"{Name}.cfg";
 
     [System.Runtime.CompilerServices.MethodImpl(
@@ -51,10 +52,7 @@ public class Plugin : IPlugin, ICommonPlugin
         Log.Info("Loading");
 
         var configPath = Path.Combine(MyFileSystem.UserDataPath, "Storage", ConfigFileName);
-        config = PersistentConfig<PluginConfig>.Load(Log, configPath);
-
-        // TODO: An option added later can default differently on a new deployment than on an existing one:
-        // if (config.IsNewDeployment) config.Data.NewOption = true;
+        config = PersistentConfig<ServerConfig>.Load(Log, configPath);
 
         var gameVersion = MyFinalBuildConstants.APP_VERSION_STRING.ToString();
         Common.SetPlugin(this, gameVersion, MyFileSystem.UserDataPath);
@@ -65,6 +63,9 @@ public class Plugin : IPlugin, ICommonPlugin
             return;
         }
 
+        NetworkHook.Init(true, Log);
+        NetworkHook.Installed += OnInstalled;
+
         Log.Debug("Successfully loaded");
     }
 
@@ -72,8 +73,7 @@ public class Plugin : IPlugin, ICommonPlugin
     {
         try
         {
-            // TODO: Save state and close resources here, called when the game exists (not guaranteed!)
-            // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
+            NetworkHook.Installed -= OnInstalled;
         }
         catch (Exception ex)
         {
@@ -107,7 +107,45 @@ public class Plugin : IPlugin, ICommonPlugin
 
     private void CustomUpdate()
     {
-        // TODO: Put your update code here. It is called on every simulation frame!
-        PatchHelpers.PatchUpdates();
+        NetworkHook.Update();
+
+        // Config changes apply to the sessions started after them
+        var data = config.Data;
+        NetworkHook.Current?.Access(engine =>
+        {
+            engine.Enabled = data.Enabled;
+            engine.Limits = data.ToLimits();
+        });
+    }
+
+    private void OnInstalled(StabilizingPeer2Peer p2p)
+    {
+        var engine = p2p.Engine;
+        engine.SessionStarted += s =>
+        {
+            if (config.Data.LogSessions)
+                Log.Info(
+                    $"Stabilizing the link of {s.Peer}: jitter {s.Settings.Jitter}, error correction {s.Settings.Fec}, duplicates {s.Settings.Duplicate}"
+                );
+        };
+        engine.ModeChanged += s =>
+        {
+            if (config.Data.LogSessions)
+                Log.Info(
+                    $"Link of {s.Peer} changed: jitter buffer {(s.JitterOn ? $"{s.PlayoutDelay:F0} ms" : "off")} (p99 {s.Delay.P99:F0} ms), "
+                        + $"sending {(s.DuplicateOn ? "duplicates" : s.FecOn ? "error correction" : "plain")} (reported loss {s.RemoteLoss * 100:F1}%)"
+                );
+        };
+        engine.SessionClosed += s =>
+        {
+            if (!config.Data.LogSessions)
+                return;
+            var t = s.Stats;
+            Log.Info(
+                $"Link of {s.Peer} closed. From the client: p99 {s.Delay.P99:F0} ms, loss {s.Loss.Loss * 100:F1}%, delivered {t.Delivered}, "
+                    + $"rebuilt {t.Recovered}, lost {t.Lost}, late {t.Late}, duplicates {t.Duplicates}, reordered {t.OutOfOrder}. "
+                    + $"To the client: loss {s.RemoteLoss * 100:F1}%, sent {t.DataSent}, parity {t.ParitySent}, copies {t.CopiesSent}"
+            );
+        };
     }
 }

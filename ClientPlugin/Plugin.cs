@@ -25,7 +25,7 @@ namespace ClientPlugin;
 // ReSharper disable once UnusedType.Global
 public class Plugin : IPlugin, ICommonPlugin
 {
-    public const string Name = "PluginTemplate";
+    public const string Name = "NetworkStabilizer";
     public static Plugin Instance { get; private set; }
     private SettingsGenerator settingsGenerator;
     public long Tick { get; private set; }
@@ -60,6 +60,8 @@ public class Plugin : IPlugin, ICommonPlugin
             return;
         }
 
+        ClientLink.Init(Log);
+
         Log.Debug("Successfully loaded");
     }
 
@@ -67,8 +69,7 @@ public class Plugin : IPlugin, ICommonPlugin
     {
         try
         {
-            // TODO: Save state and close resources here, called when the game exists (not guaranteed!)
-            // IMPORTANT: Do NOT call harmony.UnpatchAll() here! It may break other plugins.
+            ClientLink.Dispose();
         }
         catch (Exception ex)
         {
@@ -102,8 +103,7 @@ public class Plugin : IPlugin, ICommonPlugin
 
     private void CustomUpdate()
     {
-        // TODO: Put your update code here. It is called on every simulation frame!
-        PatchHelpers.PatchUpdates();
+        ClientLink.Update(Log);
     }
 
     // ReSharper disable once UnusedMember.Global
@@ -112,10 +112,4 @@ public class Plugin : IPlugin, ICommonPlugin
         Instance.settingsGenerator.SetLayout<Simple>();
         MyGuiSandbox.AddScreen(Instance.settingsGenerator.Dialog);
     }
-
-    //TODO: Uncomment and use this method to load asset files
-    /*public void LoadAssets(string folder)
-    {
-
-    }*/
 }

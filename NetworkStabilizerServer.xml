@@ -2,26 +2,27 @@
 <PluginData xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="GitHubPlugin">
 
     <!-- The ID of your plugin, never change this -->
-    <Id>188BD0B5-C10A-4672-9A68-B17267C81B9D</Id>
+    <Id>9A893501-D60B-43D0-9B2E-725EFA470E16</Id>
 
     <!-- GitHub repository ID -->
-    <RepoId>todo-github-user/project-name</RepoId>
+    <RepoId>viktor-ferenczi/se-network-stabilizer</RepoId>
 
     <!-- The name of your plugin that will appear in the plugin list -->
-    <FriendlyName>TODO PluginTemplateServer</FriendlyName>
+    <FriendlyName>Network Stabilizer</FriendlyName>
 
     <!-- The author name that you want to appear in the plugin list -->
-    <Author>TODO Author Name</Author>
+    <Author>Viktor Ferenczi</Author>
 
     <!-- Optional tooltip for the plugin in the plugin list -->
-    <Tooltip>TODO Short description</Tooltip>
+    <Tooltip>Dedicated server side of the Network Stabilizer: stabilizes the links of players who run its client plugin. Does nothing for other players.</Tooltip>
 
     <!-- Optional plugin description. If omitted, this will be the same as the Tooltip. 1000 characters max. -->
-    <Description>TODO Long description, multiple lines.
+    <Description>
+        Server side of the Network Stabilizer. It does nothing on its own: players who run the Network Stabilizer client plugin get their link stabilized (duplicate and reorder fixing, jitter buffer, error correction), everybody else plays as before.
 
-        This text is shown on the plugin details panel in a scrollable text box.
+        The config file in Storage/NetworkStabilizer.cfg limits what the clients may ask for.
 
-        You can use links here, players can click on them. For example, add a Discord invite.
+        Report bugs as GitHub issues of viktor-ferenczi/se-network-stabilizer.
     </Description>
 
     <!-- Only source code in the Directory entries listed in SourceDirectories is compiled. Exclude any test projects or similar. -->

@@ -1,0 +1,62 @@
+# Game rig
+
+`game_rig.py` runs the two plugins in the real game: a Magnetar dedicated server
+and one headless Pulsar client joined over Direct Transport on 127.0.0.1, both
+loading the plugins from this working copy as development folders. The whole run
+sits in a private user and network namespace (`unshare -rn`), so netem can
+shape its loopback without root. By default only UDP is shaped, which is all of
+the game traffic; the Remote API the rig drives the client with is TCP and stays
+unshaped (`--shape all` shapes everything).
+
+Cases, each under `delay 40ms 20ms distribution normal loss 5%` unless noted:
+
+| Case | Server | Client | Checks |
+|---|---|---|---|
+| `both` | plugin | plugin | handshake logged on both ends, joined 3 min with a live character, `Link:` lines with delivered and rebuilt > 0, profile XML written, a reconnect logs `Known server` |
+| `server_only` | plugin | none | joined 2 min, the server never logs `Stabilizing the link of` |
+| `baseline` | plugin | plugin | no netem, joined 2 min: the reference for the health table |
+| `client_only` | none | plugin | joined 2 min, `Offering a stabilized link` but never `link stabilized` |
+
+Every case also checks that no `NetworkStabilizer` error or exception is in the
+logs. The summary ends with a table of the client's `/v1/perf/health` samples
+(ping, state sync packets per second and gaps, position jumps) per case.
+
+## Running it
+
+It is set up for `factory@sdx3`, the defaults name what that host has (each one
+has an `SE2653_*` environment override at the top of the script):
+
+- the sdx bench Pulsar `~/.se-test/se2199-pulsar` and Magnetar
+  `~/.se-test/se2199-magnetar2415`, the game and server under `~/.steam`,
+- the client's Remote and Direct Transport dev folders under `~/ws/se/se1`
+  (registered in that Pulsar). The server loads Direct Transport from the hub,
+  since a dev folder build needs a NuGet restore,
+- a Magnetar config folder another run left, copied for its hub snapshot and
+  the core plugin builds it pins, since the namespace has no internet: the
+  newest one under `~/.se-test` or `/var/tmp/*/runs` whose builds are of this
+  Magnetar version (`SE2653_MAGNETAR_SEED` names one).
+
+Sync this working copy there and queue the run, so it doesn't overlap other jobs:
+
+```bash
+rsync -a --delete --exclude bin/ --exclude obj/ --exclude '*.user' --exclude .git/ \
+    ./ factory@sdx3:ws/tmp/se2653-game/se-network-stabilizer/
+ssh factory@sdx3 'cat > ~/sdx-queue/jobs/610-se2653-game.sh' <<'EOF'
+# ram_gb: 10
+# disk_gb: 5
+# owner: se2653-game
+cd ~/ws/tmp/se2653-game/se-network-stabilizer && python3 Tests/game/game_rig.py run
+EOF
+```
+
+The output lands in `~/sdx-queue/logs/610-se2653-game.log`, the logs of every
+client and server run, the health samples and `summary.json` in
+`~/.se-test/se2653-game-results/<UTC time>/`. `--cases`, `--hold`,
+`--hold-both` and `--netem` change what runs; `game_rig.py stop` stops a client
+and server left behind.
+
+Folders: `~/.se-test/se2653-game-c0` (Pulsar), `-c0-data` (client user data),
+`-ds0` (Magnetar config, server data, plugin cache, world). Ports and the client
+id come from the slot claimed under the name `se2653-game`, released at the end.
+The world is Remote's `RemoteAPITestEarthPlanet`; the client respawns in the
+Earth base's medical room.

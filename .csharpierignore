@@ -1,0 +1,6 @@
+*.xml
+*.config
+*.csproj
+*.props
+*.projitems
+*.shproj
