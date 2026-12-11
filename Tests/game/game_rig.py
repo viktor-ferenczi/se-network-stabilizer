@@ -420,6 +420,13 @@ class Server:
             + "</MyConfigDedicated>\n"
         )
         (DS_DATA / "SpaceEngineers-Dedicated.cfg").write_text(text, encoding="utf-8")
+        # The checks read the link lines, which servers don't log by default
+        (DS_DATA / "Storage").mkdir()
+        (DS_DATA / "Storage/NetworkStabilizer.cfg").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<ServerConfig><LogSessions>true</LogSessions></ServerConfig>\n",
+            encoding="utf-8",
+        )
 
         # Direct Transport from the hub: its dev folder needs a NuGet restore,
         # which can't reach nuget.org from the namespace

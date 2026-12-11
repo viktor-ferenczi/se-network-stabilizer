@@ -14,7 +14,7 @@ public class ServerConfig : PluginConfig
     private int maxDelayMs = 1000;
     private int maxFecOverheadPercent = 200;
     private int maxCopies = 4;
-    private bool logSessions = true;
+    private bool logSessions = false;
 
     public bool AllowJitter
     {
