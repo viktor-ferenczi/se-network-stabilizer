@@ -319,7 +319,8 @@ internal class StreamReceiver
                 continue;
 
             var seq = first + (uint)i;
-            if ((int)(seq - next) < 0)
+            var passed = (int)(seq - next) < 0;
+            if (passed && session.ReorderOn)
                 continue; // given up on already
 
             var r = new Reader(data[i], 0);
@@ -329,6 +330,28 @@ internal class StreamReceiver
                 continue;
 
             var slot = slots[seq % Ring];
+            if (passed)
+            {
+                // Without reordering the playout went on without it, but a rebuilt
+                // packet is still worth delivering, like a late one
+                if (slot.Used && slot.Seq == seq && slot.Present)
+                    continue;
+                Store(
+                    slot,
+                    seq,
+                    sendMs,
+                    session.MapSendTime(sendMs, now),
+                    now,
+                    data[i],
+                    Wire.ShardHeader,
+                    len,
+                    true
+                );
+                session.Stats.Recovered++;
+                session.Deliver(slot.Data, slot.Length, channel);
+                continue;
+            }
+
             Store(
                 slot,
                 seq,
@@ -405,7 +428,11 @@ internal class StreamReceiver
             {
                 if (following == null)
                     break;
-                if (now < following.SendLocal + basis + deadline)
+                var until = following.SendLocal + basis + deadline;
+                var hold = session.Settings.MaxHoldMs;
+                if (hold >= 0)
+                    until = Math.Min(until, following.Arrival + hold);
+                if (now < until)
                     break;
             }
 

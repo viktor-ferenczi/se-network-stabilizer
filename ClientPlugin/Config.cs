@@ -10,15 +10,17 @@ public class Config : PluginConfig
     #region Options
 
     private FeatureMode reorder = FeatureMode.Auto;
-    private FeatureMode jitter = FeatureMode.Auto;
+    private FeatureMode jitter = FeatureMode.Off;
     private FeatureMode fec = FeatureMode.Auto;
     private FeatureMode duplicate = FeatureMode.Auto;
+    private FeatureMode reliable = FeatureMode.Auto;
     private int jitterThresholdMs = 10;
     private int maxDelayMs = 400;
     private int lateMarginPercent = 10;
     private float fecMinLossPercent = 0.5f;
     private float targetLossPercent = 0.5f;
     private int fecWindowMs = 30;
+    private int maxHoldMs = 20;
     private int maxFecOverheadPercent = 100;
     private float duplicateLossPercent = 50f;
     private int maxCopies = 3;
@@ -49,7 +51,7 @@ public class Config : PluginConfig
     }
 
     [Dropdown(
-        description: "Delays every packet to the P99 of the measured delay, smoothing out the jitter at the cost of latency"
+        description: "Delays every packet to the P99 of the measured delay, smoothing out the jitter at the cost of latency. Off by default: the game copes with jitter, and in tests the buffer only added lag."
     )]
     public FeatureMode Jitter
     {
@@ -74,6 +76,16 @@ public class Config : PluginConfig
     {
         get => duplicate;
         set => SetValue(ref duplicate, value);
+    }
+
+    [Dropdown(
+        label: "Reliable racing",
+        description: "Sends a copy of small reliable packets (block changes, actions, chat) along the error corrected stream, so a lost packet doesn't hold back the ones after it until it is resent. Needs a server plugin that supports it, older ones keep the reliable packets as they are."
+    )]
+    public FeatureMode Reliable
+    {
+        get => reliable;
+        set => SetValue(ref reliable, value);
     }
 
     [Separator("Jitter buffer")]
@@ -163,6 +175,20 @@ public class Config : PluginConfig
     }
 
     [Slider(
+        0f,
+        200f,
+        5f,
+        SliderAttribute.SliderType.Integer,
+        description: "How long a missing packet holds back the later ones before the game gets them without it",
+        unit: "ms"
+    )]
+    public int MaxHoldMs
+    {
+        get => maxHoldMs;
+        set => SetValue(ref maxHoldMs, value);
+    }
+
+    [Slider(
         10f,
         200f,
         10f,
@@ -234,12 +260,14 @@ public class Config : PluginConfig
             Jitter = Jitter,
             Fec = Fec,
             Duplicate = Duplicate,
+            Reliable = Reliable,
             JitterThresholdMs = JitterThresholdMs,
             MaxDelayMs = MaxDelayMs,
             LateMarginPercent = LateMarginPercent,
             FecMinLossPercent = FecMinLossPercent,
             TargetLossPercent = TargetLossPercent,
             FecWindowMs = FecWindowMs,
+            MaxHoldMs = MaxHoldMs,
             MaxFecOverheadPercent = MaxFecOverheadPercent,
             DuplicateLossPercent = DuplicateLossPercent,
             MaxCopies = MaxCopies,

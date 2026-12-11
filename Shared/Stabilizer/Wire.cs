@@ -5,11 +5,19 @@ namespace Shared.Stabilizer;
 // Hello as a tampered packet and nothing else happens.
 //
 // Hello    [Magic][1][version][nonce:4][settings]
-// HelloAck [Magic][2][version][nonce:4]
+// HelloAck [Magic][2][version][nonce:4][flags], 1.0.0 servers send no flags
 // Data     [Magic][3][seq:4][sendMs:4][copies][payload]
 // Parity   [Magic][4][firstSeq:4][n][m][j][shard]
 // Report   [Magic][5][loss:2][p99Ms:2][residual:2][burst]
 // Probe    [Magic][6][reliable][seq:4][sendMs:4], diagnostics, see ProbeStats
+// Reliable [Magic][7][seq:4][payload] a reliable game packet, through the transport
+// Copy     [Magic][8][seq:4][payload] its copy, carried in a Data packet
+// Resend   [Magic][9][seq:4][count:2] asks for the copies of a gap again
+// Fragment [Magic][10][seq:4][index][count][part] a part of a larger packet's copy,
+//          carried in a Data packet
+//
+// Reliable game packets are wrapped and raced only when the HelloAck has the
+// ReliableFlag, see ReliableReceiver.
 //
 // A FEC shard is [sendMs:4][length:2][payload][zero padding] of a data packet,
 // so a rebuilt packet gets back its send time and length too. Copies is the
@@ -27,6 +35,12 @@ public static class Wire
     public const byte Parity = 4;
     public const byte Report = 5;
     public const byte Probe = 6;
+    public const byte Reliable = 7;
+    public const byte ReliableCopy = 8;
+    public const byte Resend = 9;
+    public const byte Fragment = 10;
+
+    public const byte ReliableFlag = 1;
 
     public const int DataHeader = 11;
     public const int ParityHeader = 9;
@@ -35,6 +49,9 @@ public static class Wire
     public const int ProbeLength = 11;
     public const int HelloLength = 7 + StabilizerSettings.SerializedLength;
     public const int HelloAckLength = 7;
+    public const int ReliableHeader = 6;
+    public const int ResendLength = 8;
+    public const int FragmentHeader = 8;
 
     // The largest overhead added to a game packet, the game sees the MTU smaller by this
     public const int Overhead = ParityHeader + ShardHeader + 1;

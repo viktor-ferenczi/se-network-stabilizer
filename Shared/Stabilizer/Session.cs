@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Shared.Stabilizer;
 
@@ -17,6 +18,16 @@ public class StabilizerStats
     public long Delivered;
     public long Corrections;
     public long LostInPause;
+
+    // Reliable game packets: wrapped and sent, of them sent as a copy too,
+    // handed to the game, of them from the copy, copies that came second
+    public long ReliableSent;
+    public long ReliableCopies;
+    public long ReliableDelivered;
+    public long ReliableRaced;
+    public long ReliableDuplicates;
+    public long ResendsAsked;
+    public long ResendsSent;
 
     public StabilizerStats Clone() => (StabilizerStats)MemberwiseClone();
 }
@@ -50,7 +61,7 @@ public class Session
         new List<(double, byte[], int)>();
     private readonly byte[] control = new byte[64];
 
-    private const double TraceMs = 30_000;
+    private const double TraceMs = 60_000;
     private readonly double created;
     private bool clockSet;
     private uint firstSendMs;
@@ -71,6 +82,36 @@ public class Session
     public readonly ProbeStats Probes = new ProbeStats();
     private double nextProbe;
     private uint probeSeq;
+    private readonly Dictionary<int, uint> reliableSeq = new Dictionary<int, uint>();
+
+    // Recent reliable packets, for the peer to ask for again. Small ones go again
+    // as a copy on the unreliable stream. A large one goes again through the
+    // transport, which never loses one by itself, so only once it is long overdue.
+    private const int KeptPackets = 8192;
+    private const int KeptBytes = 16 << 20;
+    private const double TransportResendMs = 5000;
+
+    // Larger packets are raced in fragments up to this size, and their fragments
+    // are sent again at most this often
+    private const int MaxRacedBytes = 64 << 10;
+    private const double FragmentResendMs = 250;
+
+    private class KeptPacket
+    {
+        public byte[] Wrapped;
+        public double Sent;
+        public double Raced = double.NegativeInfinity;
+    }
+
+    private readonly Dictionary<(int, uint), KeptPacket> kept =
+        new Dictionary<(int, uint), KeptPacket>();
+    private readonly Queue<(int, uint)> keptOrder = new Queue<(int, uint)>();
+    private int keptBytes;
+    private readonly Dictionary<int, ReliableReceiver> reliableReceivers =
+        new Dictionary<int, ReliableReceiver>();
+
+    // Time of the packet or tick being handled
+    private double now;
     public readonly Random Random;
 
     // We send stabilized packets to the peer
@@ -94,6 +135,13 @@ public class Session
     public bool JitterOn { get; private set; }
     public bool FecOn { get; private set; }
     public bool DuplicateOn { get; private set; }
+
+    // Both ends race reliable packets, agreed in the handshake: every reliable
+    // game packet is numbered and wrapped, see ReliableReceiver
+    public bool ReliableWrap { get; internal set; }
+
+    // Small reliable packets go out as an unreliable copy too
+    public bool RacingOn { get; private set; }
     public double PlayoutDelay { get; private set; }
     public double LateLimit { get; private set; }
 
@@ -178,6 +226,7 @@ public class Session
         var wasJitter = JitterOn;
         var wasFec = FecOn;
         var wasDuplicate = DuplicateOn;
+        var wasRacing = RacingOn;
 
         if (measured)
             highLossUpdates = lossPercent >= s.DuplicateLossPercent ? highLossUpdates + 1 : 0;
@@ -205,12 +254,36 @@ public class Session
                 lossPercent < s.FecMinLossPercent * 0.5
             );
 
+        RacingOn =
+            ReliableWrap
+            && Switch(
+                s.Reliable,
+                RacingOn,
+                lossPercent > s.FecMinLossPercent,
+                lossPercent < s.FecMinLossPercent * 0.5
+            );
+
         var limited = Math.Min(p99, s.MaxDelayMs);
         PlayoutDelay = limited;
         LateLimit = limited * (1 + s.LateMarginPercent / 100.0);
 
-        if (measured && (JitterOn != wasJitter || FecOn != wasFec || DuplicateOn != wasDuplicate))
+        if (
+            measured
+            && (
+                JitterOn != wasJitter
+                || FecOn != wasFec
+                || DuplicateOn != wasDuplicate
+                || RacingOn != wasRacing
+            )
+        )
             engine.OnModeChanged(this);
+    }
+
+    // The handshake decided whether reliable packets are raced
+    internal void SetReliableWrap(bool on)
+    {
+        ReliableWrap = on;
+        Decide();
     }
 
     private static bool Switch(FeatureMode mode, bool current, bool turnOn, bool turnOff) =>
@@ -268,8 +341,195 @@ public class Session
     internal void Schedule(double time, byte[] data, int channel) =>
         scheduled.Add((time, data, channel));
 
-    internal void Deliver(byte[] data, int length, int channel) =>
+    internal void Deliver(byte[] data, int length, int channel)
+    {
+        // A raced copy of a reliable packet, it goes in order with the transport's copies
+        if (length >= Wire.ReliableHeader && data[0] == Wire.Magic && data[1] == Wire.ReliableCopy)
+        {
+            ReliableReceiverOf(channel)
+                .OnCopy(
+                    new Reader(data, 2).UInt(),
+                    data,
+                    Wire.ReliableHeader,
+                    length - Wire.ReliableHeader
+                );
+            return;
+        }
+
+        if (length > Wire.FragmentHeader && data[0] == Wire.Magic && data[1] == Wire.Fragment)
+        {
+            var r = new Reader(data, 2);
+            var seq = r.UInt();
+            var index = r.Byte();
+            var count = r.Byte();
+            ReliableReceiverOf(channel)
+                .OnFragment(
+                    seq,
+                    index,
+                    count,
+                    data,
+                    Wire.FragmentHeader,
+                    length - Wire.FragmentHeader
+                );
+            return;
+        }
+
         engine.Transport.Deliver(Peer, data, length, channel);
+    }
+
+    // A reliable packet's turn came: ours (a probe) or the game's
+    internal void DeliverReliable(byte[] data, int channel)
+    {
+        if (data.Length >= 2 && data[0] == Wire.Magic)
+            OnPacket(data, data.Length, channel, now);
+        else
+            engine.Transport.Deliver(Peer, data, data.Length, channel);
+    }
+
+    // Anything off with the reliable numbering, for the logs; empty when all is well
+    public string ReliableState()
+    {
+        var notes = reliableReceivers
+            .Where(kv => kv.Value.Held > 0 || kv.Value.Jumps > 0)
+            .Select(kv => $"ch{kv.Key} {kv.Value.Describe()}")
+            .ToList();
+        if (engine.RefusedSends > 0)
+            notes.Add(
+                $"the transport refused {engine.RefusedSends} sends, the last {engine.LastRefused}"
+            );
+        return notes.Count == 0 ? "" : $" ({string.Join("; ", notes)})";
+    }
+
+    private ReliableReceiver ReliableReceiverOf(int channel)
+    {
+        if (!reliableReceivers.TryGetValue(channel, out var receiver))
+            reliableReceivers[channel] = receiver = new ReliableReceiver(this, channel);
+        return receiver;
+    }
+
+    // Numbers and wraps a reliable packet, sends it through the transport and,
+    // while racing, a copy of it on the unreliable stream
+    internal void SendReliable(byte[] data, int length, int channel, double now)
+    {
+        reliableSeq.TryGetValue(channel, out var seq);
+        reliableSeq[channel] = seq + 1;
+
+        var wrapped = new byte[length + Wire.ReliableHeader];
+        var w = new Writer(wrapped, 0);
+        w.Byte(Wire.Magic);
+        w.Byte(Wire.Reliable);
+        w.UInt(seq);
+        Array.Copy(data, 0, wrapped, Wire.ReliableHeader, length);
+        engine.Transport.Send(Peer, wrapped, wrapped.Length, true, channel);
+        Stats.ReliableSent++;
+
+        var packet = Keep(channel, seq, wrapped, now);
+        if (RacingOn && Race(packet, channel, seq, now))
+            Stats.ReliableCopies++;
+    }
+
+    // Sends the copy of a kept packet, in fragments when it doesn't fit into one
+    private bool Race(KeptPacket packet, int channel, uint seq, double now)
+    {
+        var wrapped = packet.Wrapped;
+        if (wrapped.Length <= engine.MaxPayload)
+        {
+            SendData(CopyOf(wrapped), wrapped.Length, channel, now);
+            return true;
+        }
+
+        var part = engine.MaxPayload - Wire.FragmentHeader;
+        var payload = wrapped.Length - Wire.ReliableHeader;
+        var count = (payload + part - 1) / part;
+        if (payload > MaxRacedBytes || count > 255)
+            return false;
+
+        packet.Raced = now;
+        for (var i = 0; i < count; i++)
+        {
+            var offset = i * part;
+            var length = Math.Min(part, payload - offset);
+            var fragment = new byte[Wire.FragmentHeader + length];
+            var w = new Writer(fragment, 0);
+            w.Byte(Wire.Magic);
+            w.Byte(Wire.Fragment);
+            w.UInt(seq);
+            w.Byte((byte)i);
+            w.Byte((byte)count);
+            Array.Copy(
+                wrapped,
+                Wire.ReliableHeader + offset,
+                fragment,
+                Wire.FragmentHeader,
+                length
+            );
+            SendData(fragment, fragment.Length, channel, now);
+        }
+        return true;
+    }
+
+    private static byte[] CopyOf(byte[] wrapped)
+    {
+        var copy = (byte[])wrapped.Clone();
+        copy[1] = Wire.ReliableCopy;
+        return copy;
+    }
+
+    private KeptPacket Keep(int channel, uint seq, byte[] wrapped, double now)
+    {
+        var packet = new KeptPacket { Wrapped = wrapped, Sent = now };
+        kept[(channel, seq)] = packet;
+        keptOrder.Enqueue((channel, seq));
+        keptBytes += wrapped.Length;
+        while (keptOrder.Count > KeptPackets || keptBytes > KeptBytes)
+        {
+            var key = keptOrder.Dequeue();
+            if (kept.TryGetValue(key, out var old))
+            {
+                keptBytes -= old.Wrapped.Length;
+                kept.Remove(key);
+            }
+        }
+        return packet;
+    }
+
+    internal void SendResend(int channel, uint seq, int count)
+    {
+        var message = new byte[Wire.ResendLength];
+        var w = new Writer(message, 0);
+        w.Byte(Wire.Magic);
+        w.Byte(Wire.Resend);
+        w.UInt(seq);
+        w.UShort(count);
+        engine.Transport.Send(Peer, message, message.Length, false, channel);
+        Stats.ResendsAsked++;
+    }
+
+    private void OnResend(uint seq, int count, int channel)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            var key = seq + (uint)i;
+            if (!kept.TryGetValue((channel, key), out var packet))
+                continue;
+            var resent = false;
+            if (
+                packet.Wrapped.Length <= engine.MaxPayload
+                || now - packet.Raced >= FragmentResendMs
+            )
+                resent = Race(packet, channel, key, now);
+
+            // The transport never loses a packet by itself, this is the last resort
+            if (packet.Wrapped.Length > engine.MaxPayload && now - packet.Sent >= TransportResendMs)
+            {
+                packet.Sent = now;
+                engine.Transport.Send(Peer, packet.Wrapped, packet.Wrapped.Length, true, channel);
+                resent = true;
+            }
+            if (resent)
+                Stats.ResendsSent++;
+        }
+    }
 
     internal void SendData(byte[] data, int length, int channel, double now)
     {
@@ -282,6 +542,7 @@ public class Session
 
     internal void OnPacket(byte[] buffer, int length, int channel, double now)
     {
+        this.now = now;
         LastHeard = now;
         var r = new Reader(buffer, 1);
         switch (r.Byte())
@@ -335,6 +596,25 @@ public class Session
                 RemoteBurst = r.Byte();
                 break;
 
+            case Wire.Reliable:
+                if (length < Wire.ReliableHeader)
+                    return;
+                ReliableReceiverOf(channel)
+                    .OnTransport(
+                        r.UInt(),
+                        buffer,
+                        Wire.ReliableHeader,
+                        length - Wire.ReliableHeader
+                    );
+                break;
+
+            case Wire.Resend:
+                if (length < Wire.ResendLength)
+                    return;
+                var resendFrom = r.UInt();
+                OnResend(resendFrom, Math.Min(r.UShort(), 64), channel);
+                break;
+
             case Wire.Probe:
                 // Probes read after a pause waited in the transport for an unknown time
                 if (length < Wire.ProbeLength || !engine.ReceiveTimingValid)
@@ -366,6 +646,7 @@ public class Session
 
     internal void Tick(double now)
     {
+        this.now = now;
         if (!Confirmed && helloAttempts < HelloAttempts && now >= nextHello && !engine.IsServer)
         {
             helloAttempts++;
@@ -385,6 +666,8 @@ public class Session
 
         foreach (var sender in senders.Values)
             sender.Tick(now);
+        foreach (var receiver in reliableReceivers.Values)
+            receiver.Tick(now);
 
         if (engine.ProbeIntervalMs > 0 && Active && now >= nextProbe)
         {
@@ -457,7 +740,11 @@ public class Session
         w.Byte(reliable ? 1 : 0);
         w.UInt(probeSeq);
         w.UInt(StabilizerEngine.WireTime(now));
-        engine.Transport.Send(Peer, probe, probe.Length, reliable, Wire.ControlChannel);
+        // A reliable probe takes the way of the game's reliable packets
+        if (reliable && ReliableWrap)
+            SendReliable(probe, probe.Length, Wire.ControlChannel, now);
+        else
+            engine.Transport.Send(Peer, probe, probe.Length, reliable, Wire.ControlChannel);
     }
 
     private void SendReport()
@@ -499,6 +786,7 @@ public class Session
         w.Byte(Wire.HelloAck);
         w.Byte(Wire.Version);
         w.UInt(Nonce);
+        w.Byte(ReliableWrap ? Wire.ReliableFlag : 0);
         engine.Transport.Send(Peer, control, w.Position, true, Wire.ControlChannel);
     }
 }

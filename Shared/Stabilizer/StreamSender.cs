@@ -44,10 +44,15 @@ internal class StreamSender
         session.Stats.DataSent++;
 
         // Copies follow by about 10% of the delay variation each, so a burst of
-        // loss or a delay spike is less likely to take all of them
+        // loss or a delay spike is less likely to take all of them. All of them
+        // within the receiver's hold limit, later ones it would drop. That also
+        // keeps late copies from raising the delay that spaces them.
+        var spacing = Math.Max(2.0, 0.1 * session.RemoteP99);
+        var hold = session.Settings.MaxHoldMs;
+        if (hold >= 0)
+            spacing = Math.Min(spacing, Math.Max(2.0, hold / (copies + 0.5)));
         for (var c = 1; c < copies; c++)
         {
-            var spacing = Math.Max(2.0, 0.1 * session.RemoteP99);
             var delay = spacing * (c - 0.5 + session.Random.NextDouble());
             var copy = new byte[size];
             Array.Copy(packet, copy, size);

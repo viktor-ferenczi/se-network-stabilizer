@@ -156,7 +156,8 @@ internal static class ClientLink
 
     public static string Modes(Session s) =>
         $"jitter buffer {(s.JitterOn ? $"{s.PlayoutDelay:F0} ms" : "off")} (p99 {s.Delay.P99:F0} ms), "
-        + $"sending {(s.DuplicateOn ? "duplicates" : s.FecOn ? "error correction" : "plain")} (reported loss {s.RemoteLoss * 100:F1}%)";
+        + $"sending {(s.DuplicateOn ? "duplicates" : s.FecOn ? "error correction" : "plain")} (reported loss {s.RemoteLoss * 100:F1}%), "
+        + $"reliable {(s.RacingOn ? "raced" : s.ReliableWrap ? "numbered" : "plain")}";
 
     public static string Describe(Session s)
     {
@@ -164,6 +165,16 @@ internal static class ClientLink
         return $"down: p99 {s.Delay.P99:F0} ms, loss {s.Loss.Loss * 100:F1}%, jitter buffer {(s.JitterOn ? $"{s.PlayoutDelay:F0} ms" : "off")}, "
             + $"delivered {t.Delivered}, rebuilt {t.Recovered}, lost {t.Lost}, late {t.Late}, duplicates {t.Duplicates}, reordered {t.OutOfOrder}; "
             + $"up: loss {s.RemoteLoss * 100:F1}%, {(s.DuplicateOn ? "duplicates" : s.FecOn ? "error correction" : "plain")}, "
-            + $"sent {t.DataSent}, parity {t.ParitySent}, copies {t.CopiesSent}";
+            + $"sent {t.DataSent}, parity {t.ParitySent}, copies {t.CopiesSent}; "
+            + Reliable(s);
+    }
+
+    public static string Reliable(Session s)
+    {
+        var t = s.Stats;
+        if (!s.ReliableWrap)
+            return "reliable: not raced";
+        return $"reliable: sent {t.ReliableSent}, raced {t.ReliableCopies}, resent {t.ResendsSent}; "
+            + $"received {t.ReliableDelivered}, first from the race {t.ReliableRaced}, resends asked {t.ResendsAsked}{s.ReliableState()}";
     }
 }

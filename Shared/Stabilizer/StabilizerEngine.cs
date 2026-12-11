@@ -120,16 +120,22 @@ public class StabilizerEngine
         if (ProbeIntervalMs > 0)
             CountSend(!unreliable, channel, length, now);
 
-        if (
-            !Enabled
-            || !unreliable
-            || length < 1
-            || length > MaxPayload
-            || data[0] != Wire.GamePacketMagic
-        )
+        if (!Enabled || length < 1)
+            return false;
+        if (!sessions.TryGetValue(peer, out var session) || !session.Active)
             return false;
 
-        if (!sessions.TryGetValue(peer, out var session) || !session.Active)
+        // Once raced, every reliable packet is numbered, or the copies of later
+        // ones could overtake it
+        if (!unreliable)
+        {
+            if (!session.ReliableWrap)
+                return false;
+            session.SendReliable(data, length, channel, now);
+            return true;
+        }
+
+        if (length > MaxPayload || data[0] != Wire.GamePacketMagic)
             return false;
 
         session.SendData(data, length, channel, now);
@@ -185,6 +191,10 @@ public class StabilizerEngine
                     return;
                 session.Active = true;
                 session.Confirmed = true;
+                session.SetReliableWrap(
+                    length > Wire.HelloAckLength
+                        && (buffer[Wire.HelloAckLength] & Wire.ReliableFlag) != 0
+                );
                 SessionConfirmed?.Invoke(session);
                 return;
 
@@ -211,6 +221,7 @@ public class StabilizerEngine
             SessionClosed?.Invoke(session);
 
         session = new Session(this, peer, nonce, settings, now) { Active = true, Confirmed = true };
+        session.SetReliableWrap(settings.Reliable != FeatureMode.Off);
         sessions[peer] = session;
         session.SendHelloAck();
         SessionStarted?.Invoke(session);
@@ -223,6 +234,21 @@ public class StabilizerEngine
     // The caller could not read the transport for pauseMs: whatever went missing
     // meanwhile was lost locally. Losses found in the next second are not counted
     // toward the loss rate.
+    // Sends the transport refused, for the logs
+    public int RefusedSends;
+    public string LastRefused = "";
+
+    public void OnSendRefused(byte[] data, int length, bool reliable)
+    {
+        RefusedSends++;
+        var kind = length >= 2 && data[0] == Wire.Magic ? $"type {data[1]}" : "game";
+        var seq =
+            length >= Wire.ReliableHeader && data[0] == Wire.Magic && data[1] == Wire.Reliable
+                ? $" #{new Reader(data, 2).UInt()}"
+                : "";
+        LastRefused = $"{(reliable ? "reliable" : "unreliable")} {kind}{seq}, {length} B";
+    }
+
     public void OnReadPause(double pauseMs, double now)
     {
         if (pauseMs < FreezeMs)
