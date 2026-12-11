@@ -140,6 +140,10 @@ public class Plugin : IPlugin, ICommonPlugin
         {
             if (!config.Data.LogSessions)
                 return;
+            if (engine.ProbeIntervalMs > 0)
+                Log.Info(
+                    $"Probes from {s.Peer}: {s.Probes.Describe()}. Server sends: {engine.DescribeSends(StabilizingPeer2Peer.Now)}"
+                );
             var t = s.Stats;
             Log.Info(
                 $"Link of {s.Peer} closed. From the client: p99 {s.Delay.P99:F0} ms, loss {s.Loss.Loss * 100:F1}%, delivered {t.Delivered}, "

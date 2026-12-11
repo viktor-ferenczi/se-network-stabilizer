@@ -512,6 +512,41 @@ void TestScenarios()
         Check(!brief && sustained, "duplicates start only on a lasting high loss");
     }
 
+    // Probes: the reliable one waits for retransmissions, the unreliable one doesn't
+    {
+        Endpoint probeClient = null;
+        var lossy = new LinkModel
+        {
+            BaseMs = 30,
+            JitterMs = 5,
+            Loss = 0.2,
+        };
+        Run(
+            lossy,
+            lossy,
+            true,
+            true,
+            seconds: 30,
+            setup: (c, s) =>
+            {
+                probeClient = c;
+                c.Engine.ProbeIntervalMs = 100;
+                s.Engine.ProbeIntervalMs = 100;
+            }
+        );
+        var probes = probeClient.Engine.GetSession(100).Probes;
+        var reliableP99 = probes.Extra(true, 0.99);
+        var unreliableP99 = probes.Extra(false, 0.99);
+        Check(
+            probes.ReliableCount > 250 && reliableP99 > 100 && unreliableP99 < 30,
+            $"probes measure the reliable retransmission delay at 20% loss: {probes.Describe()}"
+        );
+        Check(
+            probeClient.Engine.DescribeSends(30_000).Contains("reliable ch2"),
+            "the game's sends are counted by reliability and channel"
+        );
+    }
+
     // The profile of the last connection is applied before the first measurement
     var profiled = new StabilizerEngine(false, new Endpoint(new Simulation(1), 1))
     {

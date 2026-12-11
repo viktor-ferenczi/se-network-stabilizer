@@ -19,6 +19,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)Network\StabilizingPeer2Peer.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Estimators.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Policy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Probes.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\ReedSolomon.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Session.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Settings.cs" />

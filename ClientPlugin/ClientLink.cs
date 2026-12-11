@@ -38,7 +38,13 @@ internal static class ClientLink
             p2p.Engine.ModeChanged += s =>
                 log.Info($"Link to the server {s.Peer} changed: {Modes(s)}");
             p2p.Engine.SessionClosed += s =>
+            {
                 log.Info($"Link to the server {s.Peer} closed: {Describe(s)}");
+                if (p2p.Engine.ProbeIntervalMs > 0)
+                    log.Info(
+                        $"Probes from the server: {s.Probes.Describe()}. Client sends: {p2p.Engine.DescribeSends(StabilizingPeer2Peer.Now)}"
+                    );
+            };
         };
     }
 
@@ -104,14 +110,22 @@ internal static class ClientLink
         {
             nextLog = now + LogIntervalMs;
             string line = null;
+            string probes = null;
             p2p.Access(engine =>
             {
                 var session = engine.GetSession(peer);
-                if (session is { Confirmed: true })
-                    line = Describe(session);
+                if (session is not { Confirmed: true })
+                    return;
+                line = Describe(session);
+                // The client is often killed, not closed: log the probes as it goes
+                if (engine.ProbeIntervalMs > 0)
+                    probes =
+                        $"Probes from the server: {session.Probes.Describe()}. Client sends: {engine.DescribeSends(StabilizingPeer2Peer.Now)}";
             });
             if (line != null)
                 log.Info($"Link: {line}");
+            if (probes != null)
+                log.Info(probes);
         }
     }
 
