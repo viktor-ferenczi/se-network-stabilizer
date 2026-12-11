@@ -99,8 +99,8 @@ Server: `Storage/NetworkStabilizer.cfg` in the server's data folder limits what
 clients may ask for: `AllowJitter`, `AllowFec`, `AllowDuplicate`,
 `AllowReliable`, `MaxDelayMs`
 (1000), `MaxFecOverheadPercent` (200) and `MaxCopies` (4). `Enabled` false
-turns the plugin off for new links, `LogSessions` logs each link's start and
-statistics.
+turns the plugin off for new links, `LogSessions` (false) logs each link's
+start, mode changes and statistics.
 
 ## Limitations
 
