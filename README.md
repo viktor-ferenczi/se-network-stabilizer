@@ -91,7 +91,12 @@ statistics.
 - Error correction covers random loss well. Long loss bursts need more parity
   than the default overhead allows, so only part of them can be rebuilt.
 - The bandwidth needed grows with the loss: about +55% at 5% loss, +135% at
-  20%, and 3x in duplicate mode.
+  20%, and 3x in duplicate mode. At low packet rates a FEC group holds only a
+  few packets, so the parity costs more: in the game's own downlink (about 38
+  state packets a second) 5% loss took about 85% extra packets.
+- In a game test under netem `delay 40ms 20ms loss 5%` the game's ping went
+  from about 131 ms to about 253 ms: the jitter buffer holds packets to the P99
+  delay in both directions.
 
 ## Tests
 
@@ -106,8 +111,10 @@ delay estimates over time.
 sockets shaped by the kernel's netem. It needs no root: it creates a private
 user and network namespace and shapes its loopback interface.
 
-`Tests/game` runs a dedicated server and a headless client with the plugins
-under netem.
+`Tests/game/game_rig.py run` starts a dedicated server and a headless client
+with Direct Transport inside such a namespace, with netem on the game's UDP
+traffic, and checks the handshake, the statistics, the profile and the cases
+where only one side has the plugin. See `Tests/game/README.md`.
 
 ## Development
 
