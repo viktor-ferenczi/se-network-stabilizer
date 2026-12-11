@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+
+namespace Shared.Stabilizer;
+
+public interface IStabilizerTransport
+{
+    // Sends a packet to the peer through the real transport
+    void Send(ulong peer, byte[] data, int length, bool reliable, int channel);
+
+    // Hands a game packet over to the game, the data is valid only during the call
+    void Deliver(ulong peer, byte[] data, int length, int channel);
+}
+
+// Stabilizes the unreliable game traffic with the peers that run the plugin.
+// Not thread safe, the caller serializes the calls.
+//
+// The client starts a session with the server it joined by sending a Hello. A
+// server running the plugin answers with a HelloAck, then both ends wrap their
+// unreliable packets. A server without the plugin drops the Hello, so the client
+// never wraps anything and the game works as without the plugin.
+public class StabilizerEngine
+{
+    private readonly Dictionary<ulong, Session> sessions = new Dictionary<ulong, Session>();
+    private readonly List<ulong> closing = new List<ulong>();
+    private readonly Random random = new Random();
+
+    public readonly bool IsServer;
+    public readonly IStabilizerTransport Transport;
+
+    // Client: the settings sent to the server. Server: unused.
+    public StabilizerSettings Settings = new StabilizerSettings();
+
+    // Server: limits applied to the clients' settings
+    public ServerLimits Limits = new ServerLimits();
+
+    public bool Enabled = true;
+
+    // Largest game packet that can be wrapped, larger ones go out as they are
+    public int MaxPayload = 1200 - Wire.Overhead;
+
+    // Server sessions without any packet for this long are dropped
+    public double IdleTimeoutMs = 60_000;
+
+    // Client: the server the game is connected to, 0 if none
+    public ulong ServerPeer;
+
+    // Client: the profile to start the next session to ServerPeer from
+    public NetworkProfile Profile;
+
+    public event Action<Session> SessionStarted;
+    public event Action<Session> SessionConfirmed;
+    public event Action<Session> SessionClosed;
+
+    public StabilizerEngine(bool isServer, IStabilizerTransport transport)
+    {
+        IsServer = isServer;
+        Transport = transport;
+    }
+
+    public IEnumerable<Session> Sessions => sessions.Values;
+
+    public Session GetSession(ulong peer) => sessions.TryGetValue(peer, out var s) ? s : null;
+
+    // The send time on the wire, in milliseconds of the sender's clock
+    public static uint WireTime(double now) => unchecked((uint)(long)now);
+
+    // Wraps an unreliable game packet if the peer has an active session.
+    // Returns false if the caller has to send the packet as it is.
+    public bool TrySend(ulong peer, byte[] data, int length, bool unreliable, int channel, double now)
+    {
+        if (!Enabled || !unreliable || length < 1 || length > MaxPayload || data[0] != Wire.GamePacketMagic)
+            return false;
+
+        if (!sessions.TryGetValue(peer, out var session) || !session.Active)
+            return false;
+
+        session.SendData(data, length, channel, now);
+        return true;
+    }
+
+    // A game packet arrived from the peer as it is
+    public void OnGamePacket(ulong peer, double now)
+    {
+        if (sessions.TryGetValue(peer, out var session))
+        {
+            session.LastHeard = now;
+            return;
+        }
+
+        if (IsServer || !Enabled || peer == 0 || peer != ServerPeer)
+            return;
+
+        // The client is connected: offer the server a session
+        var nonce = (uint)random.Next() | 1u;
+        var settings = Settings.Clone();
+        settings.Clamp(null);
+        session = new Session(this, peer, nonce, settings, now);
+        session.ApplyProfile(Profile);
+        sessions[peer] = session;
+        session.StartHello(now);
+        SessionStarted?.Invoke(session);
+    }
+
+    // A stabilizer packet (starting with Wire.Magic) arrived from the peer
+    public void OnPacket(ulong peer, byte[] buffer, int length, int channel, double now)
+    {
+        if (length < 2)
+            return;
+
+        sessions.TryGetValue(peer, out var session);
+        switch (buffer[1])
+        {
+            case Wire.Hello:
+                if (IsServer && Enabled && length >= Wire.HelloLength && buffer[2] == Wire.Version)
+                    OnHello(peer, buffer, now);
+                return;
+
+            case Wire.HelloAck:
+                if (session == null || IsServer || length < Wire.HelloAckLength || buffer[2] != Wire.Version)
+                    return;
+                if (new Reader(buffer, 3).UInt() != session.Nonce || session.Confirmed)
+                    return;
+                session.Active = true;
+                session.Confirmed = true;
+                SessionConfirmed?.Invoke(session);
+                return;
+
+            default:
+                session?.OnPacket(buffer, length, channel, now);
+                return;
+        }
+    }
+
+    private void OnHello(ulong peer, byte[] buffer, double now)
+    {
+        var nonce = new Reader(buffer, 3).UInt();
+        if (sessions.TryGetValue(peer, out var session) && session.Nonce == nonce)
+        {
+            // A repeated Hello of the same session, the HelloAck was lost or late
+            session.SendHelloAck();
+            return;
+        }
+
+        var settings = StabilizerSettings.Read(buffer, 7);
+        settings.Clamp(Limits);
+
+        if (session != null)
+            SessionClosed?.Invoke(session);
+
+        session = new Session(this, peer, nonce, settings, now) { Active = true, Confirmed = true };
+        sessions[peer] = session;
+        session.SendHelloAck();
+        SessionStarted?.Invoke(session);
+    }
+
+    public void Close(ulong peer)
+    {
+        if (!sessions.TryGetValue(peer, out var session))
+            return;
+        sessions.Remove(peer);
+        SessionClosed?.Invoke(session);
+    }
+
+    public void Tick(double now)
+    {
+        foreach (var session in sessions.Values)
+        {
+            var stale = IsServer ? now - session.LastHeard > IdleTimeoutMs : session.Peer != ServerPeer;
+            if (stale || !Enabled)
+                closing.Add(session.Peer);
+            else
+                session.Tick(now);
+        }
+
+        foreach (var peer in closing)
+            Close(peer);
+        closing.Clear();
+    }
+}

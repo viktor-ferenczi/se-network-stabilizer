@@ -2,13 +2,13 @@
 <PluginData xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="GitHubPlugin">
 
     <!-- The ID of your plugin, never change this -->
-    <Id>188BD0B5-C10A-4672-9A68-B17267C81B9D</Id>
+    <Id>9A893501-D60B-43D0-9B2E-725EFA470E16</Id>
 
     <!-- GitHub repository ID -->
     <RepoId>todo-github-user/project-name</RepoId>
 
     <!-- The name of your plugin that will appear in the plugin list -->
-    <FriendlyName>TODO PluginTemplateServer</FriendlyName>
+    <FriendlyName>TODO NetworkStabilizerServer</FriendlyName>
 
     <!-- The author name that you want to appear in the plugin list -->
     <Author>TODO Author Name</Author>

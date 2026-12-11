@@ -29,14 +29,9 @@ public class PluginConfig : IPluginConfig
 
     private bool enabled = true;
 
-    // TODO: Implement your config fields here
-    // These defaults apply to both the client and the dedicated server.
-
-    public bool Enabled
+    public virtual bool Enabled
     {
         get => enabled;
         set => SetValue(ref enabled, value);
     }
-
-    // TODO: Encapsulate your config fields as properties here
 }

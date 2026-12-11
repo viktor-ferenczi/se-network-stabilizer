@@ -1,135 +1,173 @@
-using System.Text;
 using ClientPlugin.Settings;
 using ClientPlugin.Settings.Elements;
-using ClientPlugin.Settings.Tools;
-using Sandbox.Graphics.GUI;
 using Shared.Config;
-using VRage.Input;
-using VRageMath;
+using Shared.Stabilizer;
 
 namespace ClientPlugin;
-
-public enum ExampleEnum
-{
-    FirstAlpha,
-    SecondBeta,
-    ThirdGamma,
-    AndTheDelta,
-    Epsilon,
-}
 
 public class Config : PluginConfig
 {
     #region Options
 
-    // TODO: Define your configuration options and their default values
-    // An option added later can default differently on a new deployment than on an existing one:
-    // private bool newOption = ConfigStorage.IsNewDeployment;
-    private bool toggle = true;
-    private int integer = 2;
-    private float number = 0.1f;
-    private string text = "Default Text";
-    private ExampleEnum dropdown = ExampleEnum.FirstAlpha;
-    private Color color = Color.Cyan;
-    private Color colorWithAlpha = new Color(0.8f, 0.6f, 0.2f, 0.5f);
-    private Binding keybind = new Binding(MyKeys.None);
+    private FeatureMode reorder = FeatureMode.Auto;
+    private FeatureMode jitter = FeatureMode.Auto;
+    private FeatureMode fec = FeatureMode.Auto;
+    private FeatureMode duplicate = FeatureMode.Auto;
+    private int jitterThresholdMs = 10;
+    private int maxDelayMs = 400;
+    private int lateMarginPercent = 10;
+    private float fecMinLossPercent = 0.5f;
+    private float targetLossPercent = 0.5f;
+    private int fecWindowMs = 30;
+    private int maxFecOverheadPercent = 100;
+    private float duplicateLossPercent = 50f;
+    private int maxCopies = 3;
+    private float kalmanRatio = 7.07f;
+    private bool logStatistics = true;
 
     #endregion
 
     #region User interface
 
-    // TODO: Settings dialog title
-    public readonly string Title = "Config Demo";
+    public readonly string Title = "Network Stabilizer";
 
-    // TODO: Settings dialog controls, one property for each configuration option
-
-    [Separator("Some settings")]
-    [Checkbox(description: "Checkbox Tooltip")]
-    public bool Toggle
+    [Separator("Features (Auto: decided from the measured network)")]
+    [Checkbox(description: "Turns the plugin on. It acts only on servers running the Network Stabilizer server plugin.")]
+    public override bool Enabled
     {
-        get => toggle;
-        set => SetValue(ref toggle, value);
+        get => base.Enabled;
+        set => base.Enabled = value;
     }
 
-    [Slider(
-        -1f,
-        10f,
-        1f,
-        SliderAttribute.SliderType.Integer,
-        description: "Integer Slider Tooltip, enabled by the checkbox",
-        enabledBy: nameof(Toggle)
-    )]
-    public int Integer
+    [Dropdown(description: "Drops duplicate packets and puts reordered packets back in order")]
+    public FeatureMode Reorder
     {
-        get => integer;
-        set => SetValue(ref integer, value);
+        get => reorder;
+        set => SetValue(ref reorder, value);
     }
 
-    [Slider(
-        -5f,
-        4.5f,
-        0.5f,
-        SliderAttribute.SliderType.Float,
-        description: "Float Slider Tooltip",
-        unit: "m/s"
-    )]
-    public float Number
+    [Dropdown(description: "Delays every packet to the P99 of the measured delay, smoothing out the jitter at the cost of latency")]
+    public FeatureMode Jitter
     {
-        get => number;
-        set => SetValue(ref number, value);
+        get => jitter;
+        set => SetValue(ref jitter, value);
     }
 
-    [Textbox(description: "Textbox Tooltip")]
-    public string Text
+    [Dropdown(label: "Error correction", description: "Sends Reed-Solomon parity packets, so lost packets can be rebuilt from the rest")]
+    public FeatureMode Fec
     {
-        get => text;
-        set => SetValue(ref text, value);
+        get => fec;
+        set => SetValue(ref fec, value);
     }
 
-    [Dropdown(description: "Dropdown Tooltip")]
-    public ExampleEnum Dropdown
+    [Dropdown(description: "Sends every packet more than once, used instead of error correction at very high loss")]
+    public FeatureMode Duplicate
     {
-        get => dropdown;
-        set => SetValue(ref dropdown, value);
+        get => duplicate;
+        set => SetValue(ref duplicate, value);
     }
 
-    [Separator("More settings")]
-    [Color(description: "RGB color")]
-    public Color Color
+    [Separator("Jitter buffer")]
+    [Slider(0f, 100f, 1f, SliderAttribute.SliderType.Integer, description: "Auto turns the jitter buffer on above this P99 delay variation", unit: "ms")]
+    public int JitterThresholdMs
     {
-        get => color;
-        set => SetValue(ref color, value);
+        get => jitterThresholdMs;
+        set => SetValue(ref jitterThresholdMs, value);
     }
 
-    [Color(hasAlpha: true, description: "RGBA color")]
-    public Color ColorWithAlpha
+    [Slider(0f, 1000f, 10f, SliderAttribute.SliderType.Integer, description: "Upper limit of the delay added by the jitter buffer", unit: "ms")]
+    public int MaxDelayMs
     {
-        get => colorWithAlpha;
-        set => SetValue(ref colorWithAlpha, value);
+        get => maxDelayMs;
+        set => SetValue(ref maxDelayMs, value);
     }
 
-    [Keybind(description: "Keybind Tooltip - Unbind by right clicking the button")]
-    public Binding Keybind
+    [Slider(0f, 100f, 1f, SliderAttribute.SliderType.Integer, description: "Packets arriving this much later than the P99 delay are dropped as lost", unit: "%")]
+    public int LateMarginPercent
     {
-        get => keybind;
-        set => SetValue(ref keybind, value);
+        get => lateMarginPercent;
+        set => SetValue(ref lateMarginPercent, value);
     }
 
-    [Button(description: "Button Tooltip")]
-    public void Button()
+    [Separator("Error correction")]
+    [Slider(0f, 10f, 0.1f, SliderAttribute.SliderType.Float, description: "Auto turns error correction on above this packet loss", unit: "%")]
+    public float FecMinLossPercent
     {
-        MyGuiSandbox.AddScreen(
-            MyGuiSandbox.CreateMessageBox(
-                MyMessageBoxStyleEnum.Info,
-                buttonType: MyMessageBoxButtonsType.OK,
-                messageText: new StringBuilder("You clicked me!"),
-                messageCaption: new StringBuilder("Custom Button Function"),
-                size: new Vector2(0.6f, 0.5f)
-            )
-        );
+        get => fecMinLossPercent;
+        set => SetValue(ref fecMinLossPercent, value);
+    }
+
+    [Slider(0.1f, 5f, 0.1f, SliderAttribute.SliderType.Float, description: "Parity is sized so that at most this many packets stay lost", unit: "%")]
+    public float TargetLossPercent
+    {
+        get => targetLossPercent;
+        set => SetValue(ref targetLossPercent, value);
+    }
+
+    [Slider(5f, 100f, 5f, SliderAttribute.SliderType.Integer, description: "Packets sent within this time share their parity. Longer: less overhead, more latency.", unit: "ms")]
+    public int FecWindowMs
+    {
+        get => fecWindowMs;
+        set => SetValue(ref fecWindowMs, value);
+    }
+
+    [Slider(10f, 200f, 10f, SliderAttribute.SliderType.Integer, description: "Upper limit of the parity sent, relative to the game traffic", unit: "%")]
+    public int MaxFecOverheadPercent
+    {
+        get => maxFecOverheadPercent;
+        set => SetValue(ref maxFecOverheadPercent, value);
+    }
+
+    [Separator("Duplicates")]
+    [Slider(10f, 100f, 5f, SliderAttribute.SliderType.Float, description: "Auto switches from error correction to duplicates above this packet loss", unit: "%")]
+    public float DuplicateLossPercent
+    {
+        get => duplicateLossPercent;
+        set => SetValue(ref duplicateLossPercent, value);
+    }
+
+    [Slider(2f, 4f, 1f, SliderAttribute.SliderType.Integer, description: "Copies sent of each packet in duplicate mode, the original included")]
+    public int MaxCopies
+    {
+        get => maxCopies;
+        set => SetValue(ref maxCopies, value);
+    }
+
+    [Separator("Advanced")]
+    [Slider(1f, 200f, 1f, SliderAttribute.SliderType.Float, description: "Measurement to process noise ratio of the delay's Kalman filter. Higher: steadier, slower to follow changes.")]
+    public float KalmanRatio
+    {
+        get => kalmanRatio;
+        set => SetValue(ref kalmanRatio, value);
+    }
+
+    [Checkbox(description: "Writes the link statistics to the game log every 30 seconds")]
+    public bool LogStatistics
+    {
+        get => logStatistics;
+        set => SetValue(ref logStatistics, value);
     }
 
     #endregion
+
+    public StabilizerSettings ToSettings() =>
+        new StabilizerSettings
+        {
+            Reorder = Reorder,
+            Jitter = Jitter,
+            Fec = Fec,
+            Duplicate = Duplicate,
+            JitterThresholdMs = JitterThresholdMs,
+            MaxDelayMs = MaxDelayMs,
+            LateMarginPercent = LateMarginPercent,
+            FecMinLossPercent = FecMinLossPercent,
+            TargetLossPercent = TargetLossPercent,
+            FecWindowMs = FecWindowMs,
+            MaxFecOverheadPercent = MaxFecOverheadPercent,
+            DuplicateLossPercent = DuplicateLossPercent,
+            MaxCopies = MaxCopies,
+            KalmanRatio = KalmanRatio,
+        };
 
     public static readonly Config Default = new Config();
     public static readonly Config Current = ConfigStorage.Load();
