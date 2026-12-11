@@ -60,3 +60,18 @@ Folders: `~/.se-test/se2653-game-c0` (Pulsar), `-c0-data` (client user data),
 id come from the slot claimed under the name `se2653-game`, released at the end.
 The world is Remote's `RemoteAPITestEarthPlanet`; the client respawns in the
 Earth base's medical room.
+
+## Testing a hub entry
+
+`SE2653_HUB=<folder>` loads both plugins through the hub entries in
+`<folder>/Plugins/*.xml` (registered as a local hub in both loaders), so the
+loaders download the pinned commit from GitHub and compile it the way players
+get it. The namespace has no internet, so the first run has to be
+`--no-netns`: it runs on the host's network, without netem, and only the
+`baseline` case makes sense there. A namespace run after that finds the builds
+in the loaders' caches.
+
+```bash
+SE2653_HUB=~/ws/tmp/se2653-hub python3 Tests/game/game_rig.py run --no-netns --cases baseline
+SE2653_HUB=~/ws/tmp/se2653-hub python3 Tests/game/game_rig.py run --cases both
+```
