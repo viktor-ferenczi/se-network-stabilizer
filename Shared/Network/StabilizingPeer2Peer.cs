@@ -29,7 +29,7 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
     // stay accurate
     private readonly HashSet<int> polled = new HashSet<int> { 0, Wire.ControlChannel };
     private readonly List<int> polledCopy = new List<int>();
-    private const double ReadPauseMs = 100;
+    private const double ReadPauseMs = 30;
     private readonly Dictionary<int, double> lastRead = new Dictionary<int, double>();
 
     public readonly IMyPeer2Peer Inner;

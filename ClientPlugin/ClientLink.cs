@@ -35,6 +35,8 @@ internal static class ClientLink
                 log.Info($"Offering a stabilized link to the server {s.Peer}");
             p2p.Engine.SessionConfirmed += s =>
                 log.Info($"The server runs the Network Stabilizer, link stabilized: {Describe(s)}");
+            p2p.Engine.ModeChanged += s =>
+                log.Info($"Link to the server {s.Peer} changed: {Modes(s)}");
             p2p.Engine.SessionClosed += s =>
                 log.Info($"Link to the server {s.Peer} closed: {Describe(s)}");
         };
@@ -137,6 +139,10 @@ internal static class ClientLink
         if (profile != null)
             ProfileStore.Save(serverKey, profile);
     }
+
+    public static string Modes(Session s) =>
+        $"jitter buffer {(s.JitterOn ? $"{s.PlayoutDelay:F0} ms" : "off")} (p99 {s.Delay.P99:F0} ms), "
+        + $"sending {(s.DuplicateOn ? "duplicates" : s.FecOn ? "error correction" : "plain")} (reported loss {s.RemoteLoss * 100:F1}%)";
 
     public static string Describe(Session s)
     {

@@ -454,6 +454,44 @@ void TestScenarios()
             + $"loss {stalled.Loss.Loss * 100:F1}%, copies {stallServer.Stats.CopiesSent})"
     );
 
+    // One report of total loss (a stall at the receiver) must not switch to
+    // duplicates, a loss that lasts must
+    {
+        var sim = new Simulation(1);
+        var serverEnd = new Endpoint(sim, 100);
+        serverEnd.Peer = new Endpoint(sim, 1);
+        var engine = new StabilizerEngine(true, serverEnd);
+        var hello = new byte[Wire.HelloLength];
+        hello[0] = Wire.Magic;
+        hello[1] = Wire.Hello;
+        hello[2] = Wire.Version;
+        hello[3] = 1;
+        new StabilizerSettings().Write(hello, 7);
+        engine.OnPacket(1, hello, hello.Length, 2, 0);
+        var session = engine.GetSession(1);
+
+        byte[] Report(int loss) =>
+            new byte[] { Wire.Magic, Wire.Report, (byte)loss, (byte)(loss >> 8), 10, 0, 0, 0, 0 };
+
+        var brief = false;
+        for (var t = 0; t < 4000; t += 250)
+        {
+            session.OnPacket(Report(t < 500 ? 65535 : 0), Wire.ReportLength, 2, t);
+            engine.Tick(t);
+            brief |= session.DuplicateOn;
+        }
+
+        var sustained = false;
+        for (var t = 4000; t < 8000; t += 250)
+        {
+            session.OnPacket(Report(65535), Wire.ReportLength, 2, t);
+            engine.Tick(t);
+            sustained |= session.DuplicateOn;
+        }
+
+        Check(!brief && sustained, "duplicates start only on a lasting high loss");
+    }
+
     // The profile of the last connection is applied before the first measurement
     var profiled = new StabilizerEngine(false, new Endpoint(new Simulation(1), 1))
     {

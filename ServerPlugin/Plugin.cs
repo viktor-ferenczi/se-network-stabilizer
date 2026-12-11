@@ -128,6 +128,14 @@ public class Plugin : IPlugin, ICommonPlugin
                     $"Stabilizing the link of {s.Peer}: jitter {s.Settings.Jitter}, error correction {s.Settings.Fec}, duplicates {s.Settings.Duplicate}"
                 );
         };
+        engine.ModeChanged += s =>
+        {
+            if (config.Data.LogSessions)
+                Log.Info(
+                    $"Link of {s.Peer} changed: jitter buffer {(s.JitterOn ? $"{s.PlayoutDelay:F0} ms" : "off")} (p99 {s.Delay.P99:F0} ms), "
+                        + $"sending {(s.DuplicateOn ? "duplicates" : s.FecOn ? "error correction" : "plain")} (reported loss {s.RemoteLoss * 100:F1}%)"
+                );
+        };
         engine.SessionClosed += s =>
         {
             if (!config.Data.LogSessions)

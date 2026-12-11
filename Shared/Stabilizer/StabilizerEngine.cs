@@ -56,6 +56,11 @@ public class StabilizerEngine
     public event Action<Session> SessionConfirmed;
     public event Action<Session> SessionClosed;
 
+    // The jitter buffer, error correction or duplicates of a session turned on or off
+    public event Action<Session> ModeChanged;
+
+    internal void OnModeChanged(Session session) => ModeChanged?.Invoke(session);
+
     public StabilizerEngine(bool isServer, IStabilizerTransport transport)
     {
         IsServer = isServer;

@@ -117,6 +117,10 @@ public class Session
         LastHeard = now;
         lastUpdate = now;
         nextUpdate = now + UpdateIntervalMs;
+
+        // A new link counts as perfect until measured otherwise, so one bad first
+        // interval moves the loss estimate only part of the way
+        Loss.Seed(0);
         Decide();
     }
 
@@ -152,11 +156,24 @@ public class Session
     }
 
     // Feature switches, with some hysteresis in auto mode
-    private void Decide()
+    // Duplicates cost two to four times the bandwidth, so they start only after
+    // the loss stayed high for this many updates (2 seconds)
+    private const int DuplicateConfirmUpdates = 8;
+    private int highLossUpdates;
+
+    // measured: called with a new measurement, not with a remembered profile
+    private void Decide(bool measured = false)
     {
         var s = Settings;
         var p99 = Delay.P99;
         var lossPercent = RemoteLoss * 100;
+        var wasJitter = JitterOn;
+        var wasFec = FecOn;
+        var wasDuplicate = DuplicateOn;
+
+        if (measured)
+            highLossUpdates = lossPercent >= s.DuplicateLossPercent ? highLossUpdates + 1 : 0;
+        var sustained = !measured || highLossUpdates >= DuplicateConfirmUpdates;
 
         ReorderOn = s.Reorder != FeatureMode.Off;
         JitterOn = Switch(
@@ -168,7 +185,7 @@ public class Session
         DuplicateOn = Switch(
             s.Duplicate,
             DuplicateOn,
-            lossPercent >= s.DuplicateLossPercent,
+            lossPercent >= s.DuplicateLossPercent && sustained,
             lossPercent < s.DuplicateLossPercent * 0.8
         );
         FecOn =
@@ -183,6 +200,9 @@ public class Session
         var limited = Math.Min(p99, s.MaxDelayMs);
         PlayoutDelay = limited;
         LateLimit = limited * (1 + s.LateMarginPercent / 100.0);
+
+        if (measured && (JitterOn != wasJitter || FecOn != wasFec || DuplicateOn != wasDuplicate))
+            engine.OnModeChanged(this);
     }
 
     private static bool Switch(FeatureMode mode, bool current, bool turnOn, bool turnOff) =>
@@ -374,7 +394,7 @@ public class Session
         IntervalIndex++;
 
         var wasFec = FecOn;
-        Decide();
+        Decide(measured: true);
         if (wasFec && !FecOn)
             foreach (var sender in senders.Values)
                 sender.Flush();
