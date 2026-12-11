@@ -79,6 +79,11 @@ internal static class ClientLink
                 server = 0;
                 serverKey = null;
                 hosting = true;
+                log.Info(
+                    config.Host
+                        ? $"Hosting the game {game.LobbyId}: stabilizing the friends who join with the plugin"
+                        : $"Hosting the game {game.LobbyId}: stabilizing joining friends is turned off"
+                );
             }
             p2p.Access(engine =>
             {
