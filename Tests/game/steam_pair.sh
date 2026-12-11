@@ -22,7 +22,7 @@ PORT=${PORT:-27050}
 HOLD=${HOLD:-120}
 CASES=${CASES:-reliable}
 VARIANTS=${VARIANTS:-off|on}
-LEVELS=${1:-"|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%|delay 40ms 10ms loss 60%"}
+LEVELS=${1-"|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%|delay 40ms 10ms loss 60%"}
 SERVER_IP=$(ip route get "$CLIENT_IP" | grep -o 'src [^ ]*' | cut -d' ' -f2)
 DS_ROOT=~/.se-test/se2653-game-ds0
 
