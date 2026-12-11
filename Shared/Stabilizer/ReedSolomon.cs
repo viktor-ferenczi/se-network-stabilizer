@@ -42,7 +42,14 @@ public static class Gf256
     }
 
     // dst[dstOffset..] ^= c * src[srcOffset..] over count bytes
-    public static void MultiplyAdd(byte[] dst, int dstOffset, byte[] src, int srcOffset, int count, byte c)
+    public static void MultiplyAdd(
+        byte[] dst,
+        int dstOffset,
+        byte[] src,
+        int srcOffset,
+        int count,
+        byte c
+    )
     {
         if (c == 0)
             return;
@@ -75,7 +82,14 @@ public static class ReedSolomon
         Gf256.Inverse((byte)(parityIndex ^ (MaxParity + dataIndex)));
 
     // Computes parity shard j over data[0..n) of shardLength bytes each
-    public static void Encode(byte[][] data, int n, int shardLength, byte[] parity, int parityOffset, int j)
+    public static void Encode(
+        byte[][] data,
+        int n,
+        int shardLength,
+        byte[] parity,
+        int parityOffset,
+        int j
+    )
     {
         Array.Clear(parity, parityOffset, shardLength);
         for (var i = 0; i < n; i++)

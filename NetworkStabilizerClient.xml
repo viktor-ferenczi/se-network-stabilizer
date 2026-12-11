@@ -5,23 +5,28 @@
     <Id>40EC3B84-73DE-4E74-A7B4-A186C816B361</Id>
 
     <!-- GitHub repository ID -->
-    <RepoId>todo-github-user/project-name</RepoId>
+    <RepoId>viktor-ferenczi/se-network-stabilizer</RepoId>
 
     <!-- The name of your plugin that will appear in the plugin list -->
-    <FriendlyName>TODO NetworkStabilizerClient</FriendlyName>
+    <FriendlyName>Network Stabilizer</FriendlyName>
 
     <!-- The author name that you want to appear in the plugin list -->
-    <Author>TODO Author Name</Author>
+    <Author>Viktor Ferenczi</Author>
 
     <!-- Optional tooltip for the plugin in the plugin list -->
-    <Tooltip>TODO Short description</Tooltip>
+    <Tooltip>Smooths out jitter, packet loss and reordering on bad connections. Works only on servers running the Network Stabilizer server plugin.</Tooltip>
 
     <!-- Optional plugin description. If omitted, this will be the same as the Tooltip. 1000 characters max. -->
-    <Description>TODO Long description, multiple lines.
+    <Description>
+        For players whose connection has enough bandwidth but varying latency, packet loss or reordering.
 
-        This text is shown on the plugin details panel in a scrollable text box.
+        It needs the Network Stabilizer server plugin on the server. On other servers it does nothing.
 
-        You can use links here, players can click on them. For example, add a Discord invite.
+        On the unreliable game traffic it drops duplicate packets, puts reordered ones back in order, delays packets to the measured P99 latency to remove the jitter, and rebuilds lost packets from Reed-Solomon parity. At very high loss it sends every packet more than once.
+
+        Every feature runs on automatic by default and can be configured. The measured link quality is remembered per server.
+
+        Report bugs as GitHub issues of viktor-ferenczi/se-network-stabilizer.
     </Description>
 
     <!-- Only source code in the Directory entries listed in SourceDirectories is compiled. Exclude any test projects or similar. -->

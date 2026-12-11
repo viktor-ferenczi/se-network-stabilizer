@@ -15,7 +15,8 @@ public static class ProfileStore
 {
     private static readonly XmlSerializer Serializer = new XmlSerializer(typeof(NetworkProfile));
 
-    private static string Folder => Path.Combine(MyFileSystem.UserDataPath, "Storage", "NetworkStabilizer", "Profiles");
+    private static string Folder =>
+        Path.Combine(MyFileSystem.UserDataPath, "Storage", "NetworkStabilizer", "Profiles");
 
     private static string PathOf(string server)
     {
@@ -38,7 +39,9 @@ public static class ProfileStore
         }
         catch (Exception e)
         {
-            MyLog.Default.Warning($"{Plugin.Name}: Failed to read network profile {path}: {e.Message}");
+            MyLog.Default.Warning(
+                $"{Plugin.Name}: Failed to read network profile {path}: {e.Message}"
+            );
             return null;
         }
     }
@@ -58,7 +61,9 @@ public static class ProfileStore
         }
         catch (Exception e)
         {
-            MyLog.Default.Warning($"{Plugin.Name}: Failed to write network profile {path}: {e.Message}");
+            MyLog.Default.Warning(
+                $"{Plugin.Name}: Failed to write network profile {path}: {e.Message}"
+            );
         }
     }
 }

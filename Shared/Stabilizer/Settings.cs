@@ -112,7 +112,11 @@ public class StabilizerSettings
         FecMinLossPercent = Clamp(FecMinLossPercent, 0f, 50f);
         TargetLossPercent = Clamp(TargetLossPercent, 0.01f, 10f);
         FecWindowMs = Clamp(FecWindowMs, 5, 200);
-        MaxFecOverheadPercent = Clamp(MaxFecOverheadPercent, 0, limits?.MaxFecOverheadPercent ?? 400);
+        MaxFecOverheadPercent = Clamp(
+            MaxFecOverheadPercent,
+            0,
+            limits?.MaxFecOverheadPercent ?? 400
+        );
         DuplicateLossPercent = Clamp(DuplicateLossPercent, 1f, 100f);
         MaxCopies = Clamp(MaxCopies, 1, limits?.MaxCopies ?? 8);
         KalmanRatio = Clamp(KalmanRatio, 0.1f, 5000f);
@@ -125,10 +129,16 @@ public class StabilizerSettings
             Duplicate = FeatureMode.Off;
     }
 
-    private static int Clamp(int v, int min, int max) => v < min ? min : v > max ? max : v;
+    private static int Clamp(int v, int min, int max) =>
+        v < min ? min
+        : v > max ? max
+        : v;
 
     private static float Clamp(float v, float min, float max) =>
-        float.IsNaN(v) ? min : v < min ? min : v > max ? max : v;
+        float.IsNaN(v) ? min
+        : v < min ? min
+        : v > max ? max
+        : v;
 }
 
 // Limits the server puts on the settings its clients ask for

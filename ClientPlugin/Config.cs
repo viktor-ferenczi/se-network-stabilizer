@@ -32,7 +32,9 @@ public class Config : PluginConfig
     public readonly string Title = "Network Stabilizer";
 
     [Separator("Features (Auto: decided from the measured network)")]
-    [Checkbox(description: "Turns the plugin on. It acts only on servers running the Network Stabilizer server plugin.")]
+    [Checkbox(
+        description: "Turns the plugin on. It acts only on servers running the Network Stabilizer server plugin."
+    )]
     public override bool Enabled
     {
         get => base.Enabled;
@@ -46,21 +48,28 @@ public class Config : PluginConfig
         set => SetValue(ref reorder, value);
     }
 
-    [Dropdown(description: "Delays every packet to the P99 of the measured delay, smoothing out the jitter at the cost of latency")]
+    [Dropdown(
+        description: "Delays every packet to the P99 of the measured delay, smoothing out the jitter at the cost of latency"
+    )]
     public FeatureMode Jitter
     {
         get => jitter;
         set => SetValue(ref jitter, value);
     }
 
-    [Dropdown(label: "Error correction", description: "Sends Reed-Solomon parity packets, so lost packets can be rebuilt from the rest")]
+    [Dropdown(
+        label: "Error correction",
+        description: "Sends Reed-Solomon parity packets, so lost packets can be rebuilt from the rest"
+    )]
     public FeatureMode Fec
     {
         get => fec;
         set => SetValue(ref fec, value);
     }
 
-    [Dropdown(description: "Sends every packet more than once, used instead of error correction at very high loss")]
+    [Dropdown(
+        description: "Sends every packet more than once, used instead of error correction at very high loss"
+    )]
     public FeatureMode Duplicate
     {
         get => duplicate;
@@ -68,21 +77,42 @@ public class Config : PluginConfig
     }
 
     [Separator("Jitter buffer")]
-    [Slider(0f, 100f, 1f, SliderAttribute.SliderType.Integer, description: "Auto turns the jitter buffer on above this P99 delay variation", unit: "ms")]
+    [Slider(
+        0f,
+        100f,
+        1f,
+        SliderAttribute.SliderType.Integer,
+        description: "Auto turns the jitter buffer on above this P99 delay variation",
+        unit: "ms"
+    )]
     public int JitterThresholdMs
     {
         get => jitterThresholdMs;
         set => SetValue(ref jitterThresholdMs, value);
     }
 
-    [Slider(0f, 1000f, 10f, SliderAttribute.SliderType.Integer, description: "Upper limit of the delay added by the jitter buffer", unit: "ms")]
+    [Slider(
+        0f,
+        1000f,
+        10f,
+        SliderAttribute.SliderType.Integer,
+        description: "Upper limit of the delay added by the jitter buffer",
+        unit: "ms"
+    )]
     public int MaxDelayMs
     {
         get => maxDelayMs;
         set => SetValue(ref maxDelayMs, value);
     }
 
-    [Slider(0f, 100f, 1f, SliderAttribute.SliderType.Integer, description: "Packets arriving this much later than the P99 delay are dropped as lost", unit: "%")]
+    [Slider(
+        0f,
+        100f,
+        1f,
+        SliderAttribute.SliderType.Integer,
+        description: "Packets arriving this much later than the P99 delay are dropped as lost",
+        unit: "%"
+    )]
     public int LateMarginPercent
     {
         get => lateMarginPercent;
@@ -90,28 +120,56 @@ public class Config : PluginConfig
     }
 
     [Separator("Error correction")]
-    [Slider(0f, 10f, 0.1f, SliderAttribute.SliderType.Float, description: "Auto turns error correction on above this packet loss", unit: "%")]
+    [Slider(
+        0f,
+        10f,
+        0.1f,
+        SliderAttribute.SliderType.Float,
+        description: "Auto turns error correction on above this packet loss",
+        unit: "%"
+    )]
     public float FecMinLossPercent
     {
         get => fecMinLossPercent;
         set => SetValue(ref fecMinLossPercent, value);
     }
 
-    [Slider(0.1f, 5f, 0.1f, SliderAttribute.SliderType.Float, description: "Parity is sized so that at most this many packets stay lost", unit: "%")]
+    [Slider(
+        0.1f,
+        5f,
+        0.1f,
+        SliderAttribute.SliderType.Float,
+        description: "Parity is sized so that at most this many packets stay lost",
+        unit: "%"
+    )]
     public float TargetLossPercent
     {
         get => targetLossPercent;
         set => SetValue(ref targetLossPercent, value);
     }
 
-    [Slider(5f, 100f, 5f, SliderAttribute.SliderType.Integer, description: "Packets sent within this time share their parity. Longer: less overhead, more latency.", unit: "ms")]
+    [Slider(
+        5f,
+        100f,
+        5f,
+        SliderAttribute.SliderType.Integer,
+        description: "Packets sent within this time share their parity. Longer: less overhead, more latency.",
+        unit: "ms"
+    )]
     public int FecWindowMs
     {
         get => fecWindowMs;
         set => SetValue(ref fecWindowMs, value);
     }
 
-    [Slider(10f, 200f, 10f, SliderAttribute.SliderType.Integer, description: "Upper limit of the parity sent, relative to the game traffic", unit: "%")]
+    [Slider(
+        10f,
+        200f,
+        10f,
+        SliderAttribute.SliderType.Integer,
+        description: "Upper limit of the parity sent, relative to the game traffic",
+        unit: "%"
+    )]
     public int MaxFecOverheadPercent
     {
         get => maxFecOverheadPercent;
@@ -119,14 +177,27 @@ public class Config : PluginConfig
     }
 
     [Separator("Duplicates")]
-    [Slider(10f, 100f, 5f, SliderAttribute.SliderType.Float, description: "Auto switches from error correction to duplicates above this packet loss", unit: "%")]
+    [Slider(
+        10f,
+        100f,
+        5f,
+        SliderAttribute.SliderType.Float,
+        description: "Auto switches from error correction to duplicates above this packet loss",
+        unit: "%"
+    )]
     public float DuplicateLossPercent
     {
         get => duplicateLossPercent;
         set => SetValue(ref duplicateLossPercent, value);
     }
 
-    [Slider(2f, 4f, 1f, SliderAttribute.SliderType.Integer, description: "Copies sent of each packet in duplicate mode, the original included")]
+    [Slider(
+        2f,
+        4f,
+        1f,
+        SliderAttribute.SliderType.Integer,
+        description: "Copies sent of each packet in duplicate mode, the original included"
+    )]
     public int MaxCopies
     {
         get => maxCopies;
@@ -134,7 +205,13 @@ public class Config : PluginConfig
     }
 
     [Separator("Advanced")]
-    [Slider(1f, 200f, 1f, SliderAttribute.SliderType.Float, description: "Measurement to process noise ratio of the delay's Kalman filter. Higher: steadier, slower to follow changes.")]
+    [Slider(
+        1f,
+        200f,
+        1f,
+        SliderAttribute.SliderType.Float,
+        description: "Measurement to process noise ratio of the delay's Kalman filter. Higher: steadier, slower to follow changes."
+    )]
     public float KalmanRatio
     {
         get => kalmanRatio;

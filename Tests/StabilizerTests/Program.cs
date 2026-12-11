@@ -11,6 +11,7 @@ using StabilizerTests;
 //   dotnet run --project Tests/StabilizerTests            all tests
 //   dotnet run --project Tests/StabilizerTests -- kalman   Kalman ratio sweep only
 //   dotnet run --project Tests/StabilizerTests -- trace    delay estimates over time
+//   dotnet run --project Tests/StabilizerTests -- udp ...  real UDP traffic, see UdpHarness
 
 var failures = 0;
 
@@ -21,28 +22,59 @@ void Check(bool ok, string what)
         failures++;
 }
 
+if (args.Length > 0 && args[0] == "udp")
+    return UdpHarness.Run(args);
+
 // Prints the delay estimates of a jittery link every 2 seconds
 if (args.Length > 0 && args[0] == "trace")
 {
     var sim = new Simulation(1);
-    var c = new Endpoint(sim, 1) { Out = new LinkModel { BaseMs = 30, JitterMs = 20 } };
-    var sv = new Endpoint(sim, 100) { Out = new LinkModel { BaseMs = 30, JitterMs = 20 } };
-    c.Peer = sv; sv.Peer = c;
+    var c = new Endpoint(sim, 1)
+    {
+        Out = new LinkModel { BaseMs = 30, JitterMs = 20 },
+    };
+    var sv = new Endpoint(sim, 100)
+    {
+        Out = new LinkModel { BaseMs = 30, JitterMs = 20 },
+    };
+    c.Peer = sv;
+    sv.Peer = c;
     c.Engine = new StabilizerEngine(false, c) { ServerPeer = 100 };
     sv.Engine = new StabilizerEngine(true, sv);
-    var nf = 0.0; var nextPrint = 0.0; var rnd = new Random(5);
-    sim.RunUntil(60_000, 2, () =>
-    {
-        if (sim.Now >= nf) { nf += 1000.0 / 60; for (var i = 0; i < 3; i++) sv.GameSend(300 + rnd.Next(800), false); c.GameSend(100, false); }
-        if (sim.Now < 1) { sv.GameSend(100, true); }
-        c.Engine.Tick(sim.Now); sv.Engine.Tick(sim.Now);
-        if (sim.Now >= nextPrint && c.Engine.GetSession(100) is { } ss)
+    var nf = 0.0;
+    var nextPrint = 0.0;
+    var rnd = new Random(5);
+    sim.RunUntil(
+        60_000,
+        2,
+        () =>
         {
-            nextPrint += 2000;
-            var recent = c.Received.Where(x => x.ReceiveTime > sim.Now - 2000).Select(x => x.ReceiveTime - x.SendTime).ToList();
-            Console.WriteLine($"t {sim.Now / 1000,4:F0}s base {ss.Delay.Base,7:F1} raw {ss.Delay.RawP99,6:F1} p99 {ss.Delay.P99,6:F1} D {ss.PlayoutDelay,6:F1} jit {ss.JitterOn} loss {ss.Loss.Loss*100:F2} fec {sv.Engine.GetSession(1)?.FecOn} lat {(recent.Count > 0 ? recent.Average() : 0),6:F1} min {(recent.Count > 0 ? recent.Min() : 0),6:F1} max {(recent.Count > 0 ? recent.Max() : 0),6:F1}");
+            if (sim.Now >= nf)
+            {
+                nf += 1000.0 / 60;
+                for (var i = 0; i < 3; i++)
+                    sv.GameSend(300 + rnd.Next(800), false);
+                c.GameSend(100, false);
+            }
+            if (sim.Now < 1)
+            {
+                sv.GameSend(100, true);
+            }
+            c.Engine.Tick(sim.Now);
+            sv.Engine.Tick(sim.Now);
+            if (sim.Now >= nextPrint && c.Engine.GetSession(100) is { } ss)
+            {
+                nextPrint += 2000;
+                var recent = c
+                    .Received.Where(x => x.ReceiveTime > sim.Now - 2000)
+                    .Select(x => x.ReceiveTime - x.SendTime)
+                    .ToList();
+                Console.WriteLine(
+                    $"t {sim.Now / 1000, 4:F0}s base {ss.Delay.Base, 7:F1} raw {ss.Delay.RawP99, 6:F1} p99 {ss.Delay.P99, 6:F1} D {ss.PlayoutDelay, 6:F1} jit {ss.JitterOn} loss {ss.Loss.Loss * 100:F2} fec {sv.Engine.GetSession(1)?.FecOn} lat {(recent.Count > 0 ? recent.Average() : 0), 6:F1} min {(recent.Count > 0 ? recent.Min() : 0), 6:F1} max {(recent.Count > 0 ? recent.Max() : 0), 6:F1}"
+                );
+            }
         }
-    });
+    );
     return 0;
 }
 
@@ -122,10 +154,16 @@ void TestPolicy()
 {
     Check(Policy.ParityCount(10, 0, 0.005, 10) == 0, "no parity without loss");
     var m = Policy.ParityCount(10, 0.05, 0.005, 10);
-    Check(m >= 1 && Policy.ResidualLoss(10, m, 0.05) <= 0.005, $"5% loss on 10 packets needs {m} parity for 0.5%");
+    Check(
+        m >= 1 && Policy.ResidualLoss(10, m, 0.05) <= 0.005,
+        $"5% loss on 10 packets needs {m} parity for 0.5%"
+    );
     var m20 = Policy.ParityCount(10, 0.2, 0.005, 10);
     Check(m20 > m, $"20% loss needs more parity ({m20})");
-    Check(Policy.CopyCount(0.6, 0.005, 3) == 3 && Policy.CopyCount(0.5, 0.5, 4) == 2, "copy count follows the loss and the limit");
+    Check(
+        Policy.CopyCount(0.6, 0.005, 3) == 3 && Policy.CopyCount(0.5, 0.5, 4) == 2,
+        "copy count follows the loss and the limit"
+    );
 }
 
 void TestSettings()
@@ -143,16 +181,38 @@ void TestSettings()
     s.Write(buffer, 3);
     var t = StabilizerSettings.Read(buffer, 3);
     Check(
-        t.Jitter == FeatureMode.On && t.Fec == FeatureMode.Off && t.MaxDelayMs == 321
-            && Math.Abs(t.TargetLossPercent - 0.25f) < 1e-4 && t.MaxCopies == 4 && Math.Abs(t.KalmanRatio - 7.1f) < 1e-3,
+        t.Jitter == FeatureMode.On
+            && t.Fec == FeatureMode.Off
+            && t.MaxDelayMs == 321
+            && Math.Abs(t.TargetLossPercent - 0.25f) < 1e-4
+            && t.MaxCopies == 4
+            && Math.Abs(t.KalmanRatio - 7.1f) < 1e-3,
         "settings survive the Hello"
     );
 
-    t.Clamp(new ServerLimits { MaxCopies = 2, AllowFec = false, MaxDelayMs = 100 });
-    Check(t.MaxCopies == 2 && t.MaxDelayMs == 100 && t.Fec == FeatureMode.Off, "server limits clamp the settings");
+    t.Clamp(
+        new ServerLimits
+        {
+            MaxCopies = 2,
+            AllowFec = false,
+            MaxDelayMs = 100,
+        }
+    );
+    Check(
+        t.MaxCopies == 2 && t.MaxDelayMs == 100 && t.Fec == FeatureMode.Off,
+        "server limits clamp the settings"
+    );
 }
 
-Result Run(LinkModel up, LinkModel down, bool clientPlugin, bool serverPlugin, StabilizerSettings settings = null, double seconds = 60, int seed = 1)
+Result Run(
+    LinkModel up,
+    LinkModel down,
+    bool clientPlugin,
+    bool serverPlugin,
+    StabilizerSettings settings = null,
+    double seconds = 60,
+    int seed = 1
+)
 {
     var sim = new Simulation(seed);
     var client = new Endpoint(sim, 1) { Out = up };
@@ -160,7 +220,11 @@ Result Run(LinkModel up, LinkModel down, bool clientPlugin, bool serverPlugin, S
     client.Peer = server;
     server.Peer = client;
     if (clientPlugin)
-        client.Engine = new StabilizerEngine(false, client) { ServerPeer = server.Id, Settings = settings ?? new StabilizerSettings() };
+        client.Engine = new StabilizerEngine(false, client)
+        {
+            ServerPeer = server.Id,
+            Settings = settings ?? new StabilizerSettings(),
+        };
     if (serverPlugin)
         server.Engine = new StabilizerEngine(true, server);
 
@@ -169,27 +233,31 @@ Result Run(LinkModel up, LinkModel down, bool clientPlugin, bool serverPlugin, S
     var nextFrame = 0.0;
     var nextEvent = 0.0;
     var r = new Random(seed + 1000);
-    sim.RunUntil(seconds * 1000, 2, () =>
-    {
-        var now = sim.Now;
-        if (now >= nextFrame)
+    sim.RunUntil(
+        seconds * 1000,
+        2,
+        () =>
         {
-            nextFrame += 1000.0 / 60;
-            client.GameSend(100 + r.Next(60), false);
-            for (var i = 0; i < 3; i++)
-                server.GameSend(300 + r.Next(800), false);
-        }
+            var now = sim.Now;
+            if (now >= nextFrame)
+            {
+                nextFrame += 1000.0 / 60;
+                client.GameSend(100 + r.Next(60), false);
+                for (var i = 0; i < 3; i++)
+                    server.GameSend(300 + r.Next(800), false);
+            }
 
-        if (now >= nextEvent)
-        {
-            nextEvent += 500;
-            server.GameSend(200, true);
-            client.GameSend(60, true);
-        }
+            if (now >= nextEvent)
+            {
+                nextEvent += 500;
+                server.GameSend(200, true);
+                client.GameSend(60, true);
+            }
 
-        client.Engine?.Tick(now);
-        server.Engine?.Tick(now);
-    });
+            client.Engine?.Tick(now);
+            server.Engine?.Tick(now);
+        }
+    );
 
     var from = 10_000;
     var to = seconds * 1000 - 3000;
@@ -206,37 +274,119 @@ void TestScenarios()
 {
     var scenarios = new (string Name, Func<LinkModel> Link, Func<Result, Result, string> Verdict)[]
     {
-        ("perfect", () => new LinkModel { BaseMs = 20 }, (b, s) =>
-            s.Down.Delivered == 1 && s.Up.Delivered == 1 && s.Down.P99 < b.Down.P99 + 3 && s.Server.Engine.GetSession(1).Stats.ParitySent == 0
-                ? null : "expected full delivery, no added latency and no parity"),
-
-        ("jitter 20 ms", () => new LinkModel { BaseMs = 30, JitterMs = 20 }, (b, s) =>
-            s.Down.Jitter < b.Down.Jitter * 0.35 && s.Down.Delivered > 0.98 && s.Down.OutOfOrder == 0
-                ? null : "expected the latency spread to drop below 35% of the baseline's"),
-
-        ("loss 5%", () => new LinkModel { BaseMs = 30, JitterMs = 3, Loss = 0.05 }, (b, s) =>
-            s.Down.Delivered > 0.993 && s.Up.Delivered > 0.993 && b.Down.Delivered < 0.96
-                ? null : "expected FEC to deliver over 99.3% both ways"),
-
-        ("loss 20%", () => new LinkModel { BaseMs = 30, JitterMs = 3, Loss = 0.2 }, (b, s) =>
-            s.Down.Delivered > 0.99 && s.Up.Delivered > 0.97
-                ? null : "expected FEC to deliver over 99% down and 97% up"),
-
-        ("burst loss 5%", () => new LinkModel { BaseMs = 30, JitterMs = 3, Loss = 0.05, BurstLength = 3 }, (b, s) =>
-            s.Down.Delivered > b.Down.Delivered + 0.02 && s.Up.Delivered > b.Up.Delivered + 0.01
-                ? null : "expected FEC to recover 2% of the packets down and 1% up"),
-
-        ("loss 60%", () => new LinkModel { BaseMs = 30, JitterMs = 3, Loss = 0.6 }, (b, s) =>
-            s.Down.Delivered > 0.7 && s.Down.Delivered > b.Down.Delivered + 0.25 && s.Server.Engine.GetSession(1).Stats.CopiesSent > 0
-                ? null : "expected duplicates to more than double the delivery"),
-
-        ("reorder + dup", () => new LinkModel { BaseMs = 10, JitterMs = 15, Duplicate = 0.1 }, (b, s) =>
-            s.Down.OutOfOrder == 0 && s.Down.Duplicates == 0 && s.Up.OutOfOrder == 0 && s.Up.Duplicates == 0 && b.Down.OutOfOrder > 0
-                ? null : "expected no reordered or duplicate packets"),
-
-        ("spikes", () => new LinkModel { BaseMs = 40, JitterMs = 2, SpikeChance = 0.02, SpikeMs = 150 }, (b, s) =>
-            s.Down.Delivered > 0.97 && s.Down.OutOfOrder == 0
-                ? null : "expected rare delay spikes to cost at most 3% as late packets"),
+        (
+            "perfect",
+            () => new LinkModel { BaseMs = 20 },
+            (b, s) =>
+                s.Down.Delivered == 1
+                && s.Up.Delivered == 1
+                && s.Down.P99 < b.Down.P99 + 3
+                && s.Server.Engine.GetSession(1).Stats.ParitySent == 0
+                    ? null
+                    : "expected full delivery, no added latency and no parity"
+        ),
+        (
+            "jitter 20 ms",
+            () => new LinkModel { BaseMs = 30, JitterMs = 20 },
+            (b, s) =>
+                s.Down.Jitter < b.Down.Jitter * 0.35
+                && s.Down.Delivered > 0.98
+                && s.Down.OutOfOrder == 0
+                    ? null
+                    : "expected the latency spread to drop below 35% of the baseline's"
+        ),
+        (
+            "loss 5%",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 30,
+                    JitterMs = 3,
+                    Loss = 0.05,
+                },
+            (b, s) =>
+                s.Down.Delivered > 0.993 && s.Up.Delivered > 0.993 && b.Down.Delivered < 0.96
+                    ? null
+                    : "expected FEC to deliver over 99.3% both ways"
+        ),
+        (
+            "loss 20%",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 30,
+                    JitterMs = 3,
+                    Loss = 0.2,
+                },
+            (b, s) =>
+                s.Down.Delivered > 0.99 && s.Up.Delivered > 0.97
+                    ? null
+                    : "expected FEC to deliver over 99% down and 97% up"
+        ),
+        (
+            "burst loss 5%",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 30,
+                    JitterMs = 3,
+                    Loss = 0.05,
+                    BurstLength = 3,
+                },
+            (b, s) =>
+                s.Down.Delivered > b.Down.Delivered + 0.02 && s.Up.Delivered > b.Up.Delivered + 0.01
+                    ? null
+                    : "expected FEC to recover 2% of the packets down and 1% up"
+        ),
+        (
+            "loss 60%",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 30,
+                    JitterMs = 3,
+                    Loss = 0.6,
+                },
+            (b, s) =>
+                s.Down.Delivered > 0.7
+                && s.Down.Delivered > b.Down.Delivered + 0.25
+                && s.Server.Engine.GetSession(1).Stats.CopiesSent > 0
+                    ? null
+                    : "expected duplicates to more than double the delivery"
+        ),
+        (
+            "reorder + dup",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 10,
+                    JitterMs = 15,
+                    Duplicate = 0.1,
+                },
+            (b, s) =>
+                s.Down.OutOfOrder == 0
+                && s.Down.Duplicates == 0
+                && s.Up.OutOfOrder == 0
+                && s.Up.Duplicates == 0
+                && b.Down.OutOfOrder > 0
+                    ? null
+                    : "expected no reordered or duplicate packets"
+        ),
+        (
+            "spikes",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 40,
+                    JitterMs = 2,
+                    SpikeChance = 0.02,
+                    SpikeMs = 150,
+                },
+            (b, s) =>
+                s.Down.Delivered > 0.97 && s.Down.OutOfOrder == 0
+                    ? null
+                    : "expected rare delay spikes to cost at most 3% as late packets"
+        ),
     };
 
     Console.WriteLine();
@@ -253,16 +403,24 @@ void TestScenarios()
         Console.WriteLine($"    up with:      {stabilized.Up}");
         var overhead = (double)stabilized.Server.BytesOnWire / baseline.Server.BytesOnWire - 1;
         Console.WriteLine(
-            $"    client sees: p99 {session.Delay.P99:F1} ms, loss {session.Loss.Loss * 100:F1}%, jitter buffer {session.JitterOn}, " +
-            $"server FEC/dup: {stabilized.Server.Engine.GetSession(1).FecOn}/{stabilized.Server.Engine.GetSession(1).DuplicateOn}, " +
-            $"downlink bytes +{overhead * 100:F0}%");
+            $"    client sees: p99 {session.Delay.P99:F1} ms, loss {session.Loss.Loss * 100:F1}%, jitter buffer {session.JitterOn}, "
+                + $"server FEC/dup: {stabilized.Server.Engine.GetSession(1).FecOn}/{stabilized.Server.Engine.GetSession(1).DuplicateOn}, "
+                + $"downlink bytes +{overhead * 100:F0}%"
+        );
 
-        var failure = session.Confirmed ? verdict(baseline, stabilized) : "the session was not confirmed";
+        var failure = session.Confirmed
+            ? verdict(baseline, stabilized)
+            : "the session was not confirmed";
         Check(failure == null, $"{name}: {failure ?? "ok"}");
     }
 
     // A server without the plugin: the client keeps sending plain packets
-    var stock = Run(new LinkModel { BaseMs = 20, Loss = 0.05 }, new LinkModel { BaseMs = 20, Loss = 0.05 }, true, false);
+    var stock = Run(
+        new LinkModel { BaseMs = 20, Loss = 0.05 },
+        new LinkModel { BaseMs = 20, Loss = 0.05 },
+        true,
+        false
+    );
     var plain = stock.Client.Engine.GetSession(100);
     Check(
         plain is { Confirmed: false } && stock.Client.WrappedSent == 0 && stock.Up.Delivered > 0.9,
@@ -271,17 +429,28 @@ void TestScenarios()
 
     // A client without the plugin: the server sends plain packets
     var oldClient = Run(new LinkModel { BaseMs = 20 }, new LinkModel { BaseMs = 20 }, false, true);
-    Check(oldClient.Server.WrappedSent == 0 && oldClient.Down.Delivered == 1, "a client without the plugin gets only plain game packets");
+    Check(
+        oldClient.Server.WrappedSent == 0 && oldClient.Down.Delivered == 1,
+        "a client without the plugin gets only plain game packets"
+    );
 
     // The profile of the last connection is applied before the first measurement
     var profiled = new StabilizerEngine(false, new Endpoint(new Simulation(1), 1))
     {
         ServerPeer = 5,
-        Profile = new NetworkProfile { ServerHasPlugin = true, ReceiveP99 = 80, SendLoss = 0.1 },
+        Profile = new NetworkProfile
+        {
+            ServerHasPlugin = true,
+            ReceiveP99 = 80,
+            SendLoss = 0.1,
+        },
     };
     profiled.OnGamePacket(5, 0);
     var seeded = profiled.GetSession(5);
-    Check(seeded.JitterOn && seeded.FecOn && Math.Abs(seeded.PlayoutDelay - 80) < 1e-6, "a stored profile applies at once");
+    Check(
+        seeded.JitterOn && seeded.FecOn && Math.Abs(seeded.PlayoutDelay - 80) < 1e-6,
+        "a stored profile applies at once"
+    );
 }
 
 // Late packets and latency spread of the jitter buffer per Kalman filter ratio,
@@ -291,11 +460,15 @@ void KalmanSweep()
     var links = new (string Name, Func<LinkModel> Link)[]
     {
         ("steady 20 ms jitter", () => new LinkModel { BaseMs = 30, JitterMs = 20 }),
-        ("jitter steps 5 -> 40 -> 10 ms", () => new LinkModel
-        {
-            BaseMs = 30,
-            JitterSteps = new List<(double, double)> { (0, 5), (25_000, 40), (40_000, 10) },
-        }),
+        (
+            "jitter steps 5 -> 40 -> 10 ms",
+            () =>
+                new LinkModel
+                {
+                    BaseMs = 30,
+                    JitterSteps = new List<(double, double)> { (0, 5), (25_000, 40), (40_000, 10) },
+                }
+        ),
     };
 
     foreach (var (name, link) in links)
@@ -317,7 +490,9 @@ void KalmanSweep()
                 sd += res.Down.StdDev / seeds;
             }
 
-            Console.WriteLine($"  r/q {ratio,7:F2}: late or lost {lost * 100:F2}%, latency p50 {p50:F1} ms, sd {sd:F1} ms");
+            Console.WriteLine(
+                $"  r/q {ratio, 7:F2}: late or lost {lost * 100:F2}%, latency p50 {p50:F1} ms, sd {sd:F1} ms"
+            );
         }
     }
 }

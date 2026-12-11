@@ -56,7 +56,15 @@ internal class StreamReceiver
             slots[i] = new Slot();
     }
 
-    public void OnData(uint seq, uint sendMs, int copies, byte[] buffer, int offset, int length, double now)
+    public void OnData(
+        uint seq,
+        uint sendMs,
+        int copies,
+        byte[] buffer,
+        int offset,
+        int length,
+        double now
+    )
     {
         var stats = session.Stats;
         stats.DataReceived++;
@@ -134,11 +142,27 @@ internal class StreamReceiver
         Pump(now);
     }
 
-    public void OnParity(uint first, int n, int m, int j, byte[] buffer, int offset, int length, double now)
+    public void OnParity(
+        uint first,
+        int n,
+        int m,
+        int j,
+        byte[] buffer,
+        int offset,
+        int length,
+        double now
+    )
     {
         LastParity = now;
 
-        if (!started || n < 1 || n > ReedSolomon.MaxData || m < 1 || m > ReedSolomon.MaxParity || j >= m)
+        if (
+            !started
+            || n < 1
+            || n > ReedSolomon.MaxData
+            || m < 1
+            || m > ReedSolomon.MaxParity
+            || j >= m
+        )
             return;
 
         // Every packet of the group was handed over or given up on already
@@ -170,7 +194,17 @@ internal class StreamReceiver
 
     public void Tick(double now) => Pump(now);
 
-    private void Store(Slot slot, uint seq, uint sendMs, double sendLocal, double now, byte[] buffer, int offset, int length, bool recovered)
+    private void Store(
+        Slot slot,
+        uint seq,
+        uint sendMs,
+        double sendLocal,
+        double now,
+        byte[] buffer,
+        int offset,
+        int length,
+        bool recovered
+    )
     {
         slot.Seq = seq;
         slot.Used = true;
@@ -292,7 +326,17 @@ internal class StreamReceiver
                 continue;
 
             var slot = slots[seq % Ring];
-            Store(slot, seq, sendMs, session.MapSendTime(sendMs, now), now, data[i], Wire.ShardHeader, len, true);
+            Store(
+                slot,
+                seq,
+                sendMs,
+                session.MapSendTime(sendMs, now),
+                now,
+                data[i],
+                Wire.ShardHeader,
+                len,
+                true
+            );
             session.Stats.Recovered++;
             if ((int)(seq - highest) > 0)
                 highest = seq;
@@ -311,7 +355,8 @@ internal class StreamReceiver
     // While the peer sends parity, a packet may be rebuilt only after its group
     // closes, so the playout waits for the FEC window too. It keeps waiting for a
     // while after the parity stops, so the latency doesn't jump back and forth.
-    private double FecExtra(double now) => now - LastParity < 10_000 ? session.Settings.FecWindowMs : 0;
+    private double FecExtra(double now) =>
+        now - LastParity < 10_000 ? session.Settings.FecWindowMs : 0;
 
     // Hands over every packet that is due, in sequence order
     private void Pump(double now)

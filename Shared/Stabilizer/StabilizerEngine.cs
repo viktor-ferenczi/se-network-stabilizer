@@ -67,9 +67,22 @@ public class StabilizerEngine
 
     // Wraps an unreliable game packet if the peer has an active session.
     // Returns false if the caller has to send the packet as it is.
-    public bool TrySend(ulong peer, byte[] data, int length, bool unreliable, int channel, double now)
+    public bool TrySend(
+        ulong peer,
+        byte[] data,
+        int length,
+        bool unreliable,
+        int channel,
+        double now
+    )
     {
-        if (!Enabled || !unreliable || length < 1 || length > MaxPayload || data[0] != Wire.GamePacketMagic)
+        if (
+            !Enabled
+            || !unreliable
+            || length < 1
+            || length > MaxPayload
+            || data[0] != Wire.GamePacketMagic
+        )
             return false;
 
         if (!sessions.TryGetValue(peer, out var session) || !session.Active)
@@ -117,7 +130,12 @@ public class StabilizerEngine
                 return;
 
             case Wire.HelloAck:
-                if (session == null || IsServer || length < Wire.HelloAckLength || buffer[2] != Wire.Version)
+                if (
+                    session == null
+                    || IsServer
+                    || length < Wire.HelloAckLength
+                    || buffer[2] != Wire.Version
+                )
                     return;
                 if (new Reader(buffer, 3).UInt() != session.Nonce || session.Confirmed)
                     return;
@@ -166,7 +184,9 @@ public class StabilizerEngine
     {
         foreach (var session in sessions.Values)
         {
-            var stale = IsServer ? now - session.LastHeard > IdleTimeoutMs : session.Peer != ServerPeer;
+            var stale = IsServer
+                ? now - session.LastHeard > IdleTimeoutMs
+                : session.Peer != ServerPeer;
             if (stale || !Enabled)
                 closing.Add(session.Peer);
             else

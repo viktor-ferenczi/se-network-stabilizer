@@ -44,8 +44,20 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
 
     #region IStabilizerTransport
 
-    void IStabilizerTransport.Send(ulong peer, byte[] data, int length, bool reliable, int channel) =>
-        Inner.SendPacket(peer, data, length, reliable ? MyP2PMessageEnum.Reliable : MyP2PMessageEnum.Unreliable, channel);
+    void IStabilizerTransport.Send(
+        ulong peer,
+        byte[] data,
+        int length,
+        bool reliable,
+        int channel
+    ) =>
+        Inner.SendPacket(
+            peer,
+            data,
+            length,
+            reliable ? MyP2PMessageEnum.Reliable : MyP2PMessageEnum.Unreliable,
+            channel
+        );
 
     void IStabilizerTransport.Deliver(ulong peer, byte[] data, int length, int channel)
     {
@@ -60,14 +72,23 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
     {
         if (!ready.TryGetValue(channel, out var queue))
             ready[channel] = queue = new Queue<Packet>();
-        queue.Enqueue(new Packet { Peer = peer, Data = data, Length = length });
+        queue.Enqueue(
+            new Packet
+            {
+                Peer = peer,
+                Data = data,
+                Length = length,
+            }
+        );
     }
 
     // Reads from the real transport until a packet is ready for the game
     private Queue<Packet> Pump(int channel)
     {
         ready.TryGetValue(channel, out var queue);
-        while ((queue == null || queue.Count == 0) && Inner.IsPacketAvailable(out var size, channel))
+        while (
+            (queue == null || queue.Count == 0) && Inner.IsPacketAvailable(out var size, channel)
+        )
         {
             var buffer = new byte[Math.Max(size, 1)];
             var length = size;
@@ -127,11 +148,19 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
         }
     }
 
-    public bool SendPacket(ulong remoteUser, byte[] data, int byteCount, MyP2PMessageEnum msgType, int channel)
+    public bool SendPacket(
+        ulong remoteUser,
+        byte[] data,
+        int byteCount,
+        MyP2PMessageEnum msgType,
+        int channel
+    )
     {
         lock (sync)
         {
-            var unreliable = msgType == MyP2PMessageEnum.Unreliable || msgType == MyP2PMessageEnum.UnreliableNoDelay;
+            var unreliable =
+                msgType == MyP2PMessageEnum.Unreliable
+                || msgType == MyP2PMessageEnum.UnreliableNoDelay;
             if (Engine.TrySend(remoteUser, data, byteCount, unreliable, channel, Now))
                 return true;
         }
@@ -164,7 +193,10 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
     public int NetworkUpdateLatency => Inner.NetworkUpdateLatency;
     public string DetailedStats => Inner.DetailedStats;
     public IEnumerable<(string Name, double Value)> Stats => Inner.Stats;
-    public IEnumerable<(string Client, IEnumerable<(string Stat, double Value)> Stats)> ClientStats => Inner.ClientStats;
+    public IEnumerable<(
+        string Client,
+        IEnumerable<(string Stat, double Value)> Stats
+    )> ClientStats => Inner.ClientStats;
 
     public event Action<ulong> SessionRequest
     {
@@ -180,7 +212,8 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
 
     public bool AcceptSession(ulong remotePeerId) => Inner.AcceptSession(remotePeerId);
 
-    public bool GetSessionState(ulong remoteUser, ref MyP2PSessionState state) => Inner.GetSessionState(remoteUser, ref state);
+    public bool GetSessionState(ulong remoteUser, ref MyP2PSessionState state) =>
+        Inner.GetSessionState(remoteUser, ref state);
 
     public void SetServer(bool server) => Inner.SetServer(server);
 

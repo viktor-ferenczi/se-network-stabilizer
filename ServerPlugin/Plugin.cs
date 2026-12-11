@@ -124,7 +124,9 @@ public class Plugin : IPlugin, ICommonPlugin
         engine.SessionStarted += s =>
         {
             if (config.Data.LogSessions)
-                Log.Info($"Stabilizing the link of {s.Peer}: jitter {s.Settings.Jitter}, error correction {s.Settings.Fec}, duplicates {s.Settings.Duplicate}");
+                Log.Info(
+                    $"Stabilizing the link of {s.Peer}: jitter {s.Settings.Jitter}, error correction {s.Settings.Fec}, duplicates {s.Settings.Duplicate}"
+                );
         };
         engine.SessionClosed += s =>
         {

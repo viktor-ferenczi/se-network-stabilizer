@@ -205,15 +205,23 @@ public class Quality
     // Spread of the latency, the stutter the game sees
     public double Jitter => P99 - P50;
 
-    public static Quality Measure(Endpoint receiver, double fromTime, double toTime)
+    public static Quality Measure(Endpoint receiver, double fromTime, double toTime) =>
+        Measure(receiver.Received, receiver.Peer.SentTimes, fromTime, toTime);
+
+    public static Quality Measure(
+        List<(uint Counter, double SendTime, double ReceiveTime)> received,
+        List<double> sentTimes,
+        double fromTime,
+        double toTime
+    )
     {
-        var sent = receiver.Peer.SentTimes.Count(t => t >= fromTime && t < toTime);
+        var sent = sentTimes.Count(t => t >= fromTime && t < toTime);
         var q = new Quality { Sent = 0 };
         var seen = new HashSet<uint>();
         uint last = 0;
         var any = false;
         var latencies = new List<double>();
-        foreach (var (counter, sendTime, receiveTime) in receiver.Received)
+        foreach (var (counter, sendTime, receiveTime) in received)
         {
             if (sendTime < fromTime || sendTime >= toTime)
                 continue;
@@ -245,5 +253,5 @@ public class Quality
     }
 
     public override string ToString() =>
-        $"delivered {Delivered * 100,6:F2}%  dup {Duplicates,4}  ooo {OutOfOrder,5}  p50 {P50,6:F1}  p99 {P99,6:F1}  jitter {Jitter,6:F1}  sd {StdDev,5:F1} ms";
+        $"delivered {Delivered * 100, 6:F2}%  dup {Duplicates, 4}  ooo {OutOfOrder, 5}  p50 {P50, 6:F1}  p99 {P99, 6:F1}  jitter {Jitter, 6:F1}  sd {StdDev, 5:F1} ms";
 }

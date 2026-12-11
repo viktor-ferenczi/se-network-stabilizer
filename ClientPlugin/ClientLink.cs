@@ -1,10 +1,10 @@
 using System;
 using HarmonyLib;
 using Sandbox.Engine.Multiplayer;
-using VRage.GameServices;
 using Shared.Logging;
 using Shared.Network;
 using Shared.Stabilizer;
+using VRage.GameServices;
 
 namespace ClientPlugin;
 
@@ -15,9 +15,11 @@ internal static class ClientLink
     private const double LogIntervalMs = 30_000;
 
     // MyMultiplayerClient is internal: the client of a dedicated server
-    private static readonly Type DedicatedClientType = AccessTools.TypeByName("Sandbox.Engine.Multiplayer.MyMultiplayerClient");
-    private static readonly Func<object, MyGameServerItem> GetServerItem =
-        obj => (MyGameServerItem)AccessTools.Property(DedicatedClientType, "Server").GetValue(obj);
+    private static readonly Type DedicatedClientType = AccessTools.TypeByName(
+        "Sandbox.Engine.Multiplayer.MyMultiplayerClient"
+    );
+    private static readonly Func<object, MyGameServerItem> GetServerItem = obj =>
+        (MyGameServerItem)AccessTools.Property(DedicatedClientType, "Server").GetValue(obj);
 
     private static ulong server;
     private static string serverKey;
@@ -29,11 +31,12 @@ internal static class ClientLink
         NetworkHook.Init(false, log);
         NetworkHook.Installed += p2p =>
         {
-            p2p.Engine.SessionStarted += s => log.Info($"Offering a stabilized link to the server {s.Peer}");
-            p2p.Engine.SessionConfirmed += s => log.Info(
-                $"The server runs the Network Stabilizer, link stabilized: {Describe(s)}"
-            );
-            p2p.Engine.SessionClosed += s => log.Info($"Link to the server {s.Peer} closed: {Describe(s)}");
+            p2p.Engine.SessionStarted += s =>
+                log.Info($"Offering a stabilized link to the server {s.Peer}");
+            p2p.Engine.SessionConfirmed += s =>
+                log.Info($"The server runs the Network Stabilizer, link stabilized: {Describe(s)}");
+            p2p.Engine.SessionClosed += s =>
+                log.Info($"Link to the server {s.Peer} closed: {Describe(s)}");
         };
     }
 

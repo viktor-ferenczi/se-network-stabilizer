@@ -42,8 +42,10 @@ public class Session
 
     private readonly StabilizerEngine engine;
     private readonly Dictionary<int, StreamSender> senders = new Dictionary<int, StreamSender>();
-    private readonly Dictionary<int, StreamReceiver> receivers = new Dictionary<int, StreamReceiver>();
-    private readonly List<(double Time, byte[] Data, int Channel)> scheduled = new List<(double, byte[], int)>();
+    private readonly Dictionary<int, StreamReceiver> receivers =
+        new Dictionary<int, StreamReceiver>();
+    private readonly List<(double Time, byte[] Data, int Channel)> scheduled =
+        new List<(double, byte[], int)>();
     private readonly byte[] control = new byte[64];
 
     private bool clockSet;
@@ -99,7 +101,13 @@ public class Session
     private int pendingMissing;
     private int pendingBurst;
 
-    internal Session(StabilizerEngine engine, ulong peer, uint nonce, StabilizerSettings settings, double now)
+    internal Session(
+        StabilizerEngine engine,
+        ulong peer,
+        uint nonce,
+        StabilizerSettings settings,
+        double now
+    )
     {
         this.engine = engine;
         Peer = peer;
@@ -151,9 +159,26 @@ public class Session
         var lossPercent = RemoteLoss * 100;
 
         ReorderOn = s.Reorder != FeatureMode.Off;
-        JitterOn = Switch(s.Jitter, JitterOn, p99 > s.JitterThresholdMs, p99 < s.JitterThresholdMs * 0.5);
-        DuplicateOn = Switch(s.Duplicate, DuplicateOn, lossPercent >= s.DuplicateLossPercent, lossPercent < s.DuplicateLossPercent * 0.8);
-        FecOn = !DuplicateOn && Switch(s.Fec, FecOn, lossPercent > s.FecMinLossPercent, lossPercent < s.FecMinLossPercent * 0.5);
+        JitterOn = Switch(
+            s.Jitter,
+            JitterOn,
+            p99 > s.JitterThresholdMs,
+            p99 < s.JitterThresholdMs * 0.5
+        );
+        DuplicateOn = Switch(
+            s.Duplicate,
+            DuplicateOn,
+            lossPercent >= s.DuplicateLossPercent,
+            lossPercent < s.DuplicateLossPercent * 0.8
+        );
+        FecOn =
+            !DuplicateOn
+            && Switch(
+                s.Fec,
+                FecOn,
+                lossPercent > s.FecMinLossPercent,
+                lossPercent < s.FecMinLossPercent * 0.5
+            );
 
         var limited = Math.Min(p99, s.MaxDelayMs);
         PlayoutDelay = limited;
@@ -173,7 +198,10 @@ public class Session
         if (!FecOn)
             return 0;
 
-        var maxParity = Math.Min(ReedSolomon.MaxParity, (int)Math.Ceiling(n * Settings.MaxFecOverheadPercent / 100.0));
+        var maxParity = Math.Min(
+            ReedSolomon.MaxParity,
+            (int)Math.Ceiling(n * Settings.MaxFecOverheadPercent / 100.0)
+        );
         if (maxParity < 1)
             return 0;
 
@@ -184,7 +212,9 @@ public class Session
     }
 
     private int CopyCount() =>
-        DuplicateOn ? Policy.CopyCount(RemoteLoss, Settings.TargetLossPercent / 100.0, Settings.MaxCopies) : 1;
+        DuplicateOn
+            ? Policy.CopyCount(RemoteLoss, Settings.TargetLossPercent / 100.0, Settings.MaxCopies)
+            : 1;
 
     // Maps the peer's send time onto our clock, offset by the first packet's delay
     internal double MapSendTime(uint sendMs, double now)
@@ -202,9 +232,11 @@ public class Session
     internal void SendUnreliable(byte[] data, int length, int channel) =>
         engine.Transport.Send(Peer, data, length, false, channel);
 
-    internal void Schedule(double time, byte[] data, int channel) => scheduled.Add((time, data, channel));
+    internal void Schedule(double time, byte[] data, int channel) =>
+        scheduled.Add((time, data, channel));
 
-    internal void Deliver(byte[] data, int length, int channel) => engine.Transport.Deliver(Peer, data, length, channel);
+    internal void Deliver(byte[] data, int length, int channel) =>
+        engine.Transport.Deliver(Peer, data, length, channel);
 
     internal void SendData(byte[] data, int length, int channel, double now)
     {
@@ -228,7 +260,16 @@ public class Session
                 var seq = r.UInt();
                 var sendMs = r.UInt();
                 var copies = r.Byte();
-                Receiver(channel).OnData(seq, sendMs, copies, buffer, Wire.DataHeader, length - Wire.DataHeader, now);
+                Receiver(channel)
+                    .OnData(
+                        seq,
+                        sendMs,
+                        copies,
+                        buffer,
+                        Wire.DataHeader,
+                        length - Wire.DataHeader,
+                        now
+                    );
                 break;
 
             case Wire.Parity:
@@ -239,7 +280,17 @@ public class Session
                 var n = r.Byte();
                 var m = r.Byte();
                 var j = r.Byte();
-                Receiver(channel).OnParity(first, n, m, j, buffer, Wire.ParityHeader, length - Wire.ParityHeader, now);
+                Receiver(channel)
+                    .OnParity(
+                        first,
+                        n,
+                        m,
+                        j,
+                        buffer,
+                        Wire.ParityHeader,
+                        length - Wire.ParityHeader,
+                        now
+                    );
                 break;
 
             case Wire.Report:
@@ -340,9 +391,15 @@ public class Session
         w.Byte(Wire.Report);
         w.UShort((int)Math.Round(Loss.Loss * 65535));
         w.UShort((int)Math.Ceiling(Delay.P99));
-        w.UShort(passed > 0 ? (int)Math.Round((double)(stats.Lost + stats.Late) / passed * 65535) : 0);
+        w.UShort(
+            passed > 0 ? (int)Math.Round((double)(stats.Lost + stats.Late) / passed * 65535) : 0
+        );
         var burst = Burst.HasValue ? Math.Ceiling(Burst.Value - 0.25) : 0;
-        w.Byte(burst < 2 ? 0 : burst > 255 ? 255 : (int)burst);
+        w.Byte(
+            burst < 2 ? 0
+            : burst > 255 ? 255
+            : (int)burst
+        );
         engine.Transport.Send(Peer, control, w.Position, false, Wire.ControlChannel);
     }
 

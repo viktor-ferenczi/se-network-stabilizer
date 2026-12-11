@@ -35,7 +35,9 @@ public static class Policy
         if (p <= 0 || p >= 1)
             return p >= 1 ? maxCopies : 2;
         var c = (int)Math.Ceiling(Math.Log(target) / Math.Log(p));
-        return c < 2 ? 2 : c > maxCopies ? maxCopies : c;
+        return c < 2 ? 2
+            : c > maxCopies ? maxCopies
+            : c;
     }
 
     // P(X >= k) for X ~ Binomial(n, p)

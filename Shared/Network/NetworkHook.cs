@@ -16,7 +16,9 @@ namespace Shared.Network;
 public static class NetworkHook
 {
     private static readonly AccessTools.FieldRef<IMyNetworking> Cache =
-        AccessTools.StaticFieldRefAccess<IMyNetworking>(AccessTools.Field(typeof(MyGameService), "m_networkingCache"));
+        AccessTools.StaticFieldRefAccess<IMyNetworking>(
+            AccessTools.Field(typeof(MyGameService), "m_networkingCache")
+        );
 
     private static bool isServer;
     private static IPluginLogger log;
@@ -45,7 +47,9 @@ public static class NetworkHook
         if (Current == null || Current.Inner != inner)
         {
             Current = new StabilizingPeer2Peer(inner, isServer);
-            log?.Info($"Stabilizing the {networking.ServiceName} peer-to-peer transport ({inner.GetType().Name})");
+            log?.Info(
+                $"Stabilizing the {networking.ServiceName} peer-to-peer transport ({inner.GetType().Name})"
+            );
             Installed?.Invoke(Current);
         }
 
