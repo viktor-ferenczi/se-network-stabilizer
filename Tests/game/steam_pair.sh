@@ -9,6 +9,9 @@
 # CLIENT (ssh target), CLIENT_IP, CLIENT_REPO (this repo's copy there), IFACE,
 # PORT (UDP, open in the firewall) and HOLD can be set in the environment.
 # FEATURES_OFF=1 turns off the client's jitter buffer, parity and copies.
+# CASES=matrix compares the game's health without and with the client plugin
+# instead of probing the reliable delay (CASES=reliable, the default), with the
+# client setups in VARIANTS (see --matrix-variants).
 set -u
 cd "$(dirname "$0")/../.."
 CLIENT=${CLIENT:-semods@192.168.1.81}
@@ -17,6 +20,8 @@ CLIENT_REPO=${CLIENT_REPO:-ws/tmp/se2653-steam/se-network-stabilizer}
 IFACE=${IFACE:-$(ip route get "$CLIENT_IP" | grep -o 'dev [^ ]*' | cut -d' ' -f2)}
 PORT=${PORT:-27050}
 HOLD=${HOLD:-120}
+CASES=${CASES:-reliable}
+VARIANTS=${VARIANTS:-off|on}
 LEVELS=${1:-"|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%|delay 40ms 10ms loss 60%"}
 SERVER_IP=$(ip route get "$CLIENT_IP" | grep -o 'src [^ ]*' | cut -d' ' -f2)
 DS_ROOT=~/.se-test/se2653-game-ds0
@@ -50,7 +55,7 @@ shape() {
 trap 'shape ""; touch "$DS_ROOT/stop"' EXIT
 
 rsync -a --delete --exclude bin/ --exclude obj/ --exclude '*.user' --exclude .git/ ./ "$CLIENT:$CLIENT_REPO/"
-export SE2653_STEAM_MODE=1 SE2653_SERVER_PORT=$PORT SE2653_STEAM_PORT=$((PORT + 1))
+export SE2653_STEAM_MODE=1 SE2653_SERVER_PORT=$PORT SE2653_STEAM_PORT=$((PORT + 1)) SE2653_SERVE_CASES=$CASES
 python3 Tests/game/game_rig.py serve > "$DS_ROOT.serve.log" 2>&1 &
 until grep -q "Serving on" "$DS_ROOT.serve.log"; do
     grep -q "exited\|Missing\|Error" "$DS_ROOT.serve.log" && { cat "$DS_ROOT.serve.log"; exit 1; }
@@ -65,8 +70,8 @@ for level in "${levels[@]}"; do
     ssh -n "$CLIENT" "cd $CLIENT_REPO && SE2653_STEAM_MODE=1 SE2653_REMOTE_SERVER=$SERVER_IP:$PORT \
         SE2653_FEATURES_OFF=${FEATURES_OFF:-0} \
         SE2653_PULSAR_TEMPLATE=\$HOME/.config/Pulsar SE2653_MAGNETAR_SEED=\$HOME/.se-test/se2653-seed/magnetar \
-        python3 Tests/game/game_rig.py run --cases reliable --hold $HOLD --probe-levels '$level'" 2>&1 |
-        grep -E "PASS|FAIL|joined in|down:|ping_ms|^reliable" | grep -v "^ *up: *$"
+        python3 Tests/game/game_rig.py run --cases $CASES --hold $HOLD --probe-levels '$level' --matrix-levels '$level' --matrix-variants '$VARIANTS'" 2>&1 |
+        grep -E "PASS|FAIL|joined in|down:|ping_ms|^reliable|^(on|off) " | grep -v "^ *up: *$"
     shape ""
     sleep 20 # the server closes the link and logs its probes
 done
