@@ -212,7 +212,8 @@ Result Run(
     StabilizerSettings settings = null,
     double seconds = 60,
     int seed = 1,
-    Action<Endpoint, Endpoint> setup = null
+    Action<Endpoint, Endpoint> setup = null,
+    double reliableHz = 2
 )
 {
     var sim = new Simulation(seed);
@@ -251,8 +252,8 @@ Result Run(
 
             if (now >= nextEvent)
             {
-                nextEvent += 500;
-                server.GameSend(200, true);
+                nextEvent += 1000 / reliableHz;
+                server.GameSend(server.ReliableSize?.Invoke(server.ReliableSentCount) ?? 200, true);
                 client.GameSend(60, true);
             }
 
@@ -392,11 +393,14 @@ void TestScenarios()
     };
 
     Console.WriteLine();
+    // The mechanisms at full strength: the jitter buffer on Auto and reordering
+    // waiting until the late limit, as 1.0.0 did. The defaults are tested below.
+    var mechanisms = new StabilizerSettings { Jitter = FeatureMode.Auto, MaxHoldMs = -1 };
     Console.WriteLine("Simulated link, server to client (down) and client to server (up):");
     foreach (var (name, link, verdict) in scenarios)
     {
         var baseline = Run(link(), link(), false, false);
-        var stabilized = Run(link(), link(), true, true);
+        var stabilized = Run(link(), link(), true, true, mechanisms);
         var session = stabilized.Client.Engine.GetSession(100);
         Console.WriteLine($"  {name}");
         Console.WriteLine($"    down without: {baseline.Down}");
@@ -414,6 +418,37 @@ void TestScenarios()
             ? verdict(baseline, stabilized)
             : "the session was not confirmed";
         Check(failure == null, $"{name}: {failure ?? "ok"}");
+    }
+
+    // The defaults never add more latency than the hold limit, and the game gets
+    // at least as many packets in order as without the plugin. A packet that
+    // comes later than the hold allows is dropped: the game would see it out of
+    // order, and the late state packets made the character jump in game tests.
+    Console.WriteLine("Defaults, compared with no plugin:");
+    foreach (var (name, link, _) in scenarios)
+    {
+        var baseline = Run(link(), link(), false, false);
+        var stabilized = Run(link(), link(), true, true);
+        var hold = new StabilizerSettings().MaxHoldMs;
+        string Compare(Quality b, Quality q) =>
+            q.P50 <= b.P50 + hold
+            && q.P99 <= b.P99 + hold + 5
+            && q.Delivered >= InOrder(b) - 0.01
+            && q.OutOfOrder == 0
+                ? null
+                : $"p50 {b.P50:F0} -> {q.P50:F0}, p99 {b.P99:F0} -> {q.P99:F0} ms, delivered in order {InOrder(b):P1} -> {q.Delivered:P1}, out of order {q.OutOfOrder}";
+        double InOrder(Quality b) => b.Sent == 0 ? 0 : (double)(b.Unique - b.OutOfOrder) / b.Sent;
+        var failure =
+            Compare(baseline.Down, stabilized.Down) ?? Compare(baseline.Up, stabilized.Up);
+        Check(
+            failure == null,
+            $"defaults, {name}: "
+                + (
+                    failure
+                    ?? $"down p99 {baseline.Down.P99:F0} -> {stabilized.Down.P99:F0} ms, in order {InOrder(baseline.Down):P1} -> {stabilized.Down.Delivered:P1}; "
+                        + $"up in order {InOrder(baseline.Up):P1} -> {stabilized.Up.Delivered:P1}"
+                )
+        );
     }
 
     // A server without the plugin: the client keeps sending plain packets
@@ -526,6 +561,7 @@ void TestScenarios()
             lossy,
             true,
             true,
+            new StabilizerSettings { Reliable = FeatureMode.Off },
             seconds: 30,
             setup: (c, s) =>
             {
@@ -547,10 +583,166 @@ void TestScenarios()
         );
     }
 
+    // Racing reliable packets: every one reaches the game once and in order, and
+    // much sooner than through the transport alone
+    {
+        var lossy = new LinkModel
+        {
+            BaseMs = 30,
+            JitterMs = 5,
+            Loss = 0.2,
+        };
+        Result Racing(FeatureMode mode) =>
+            Run(
+                lossy,
+                lossy,
+                true,
+                true,
+                new StabilizerSettings { Reliable = mode },
+                seconds: 30,
+                reliableHz: 90,
+                // Every tenth packet of the server is larger than a datagram
+                setup: (_, server) => server.ReliableSize = n => n % 10 == 0 ? 20_000 : 200
+            );
+        // After the first 10 s, like the other scenarios: the numbering of a new
+        // link starts only with the transport's first raced packet
+        double P99(List<(double Sent, double Delay)> d)
+        {
+            var late = d.Where(x => x.Sent > 10_000).Select(x => x.Delay).OrderBy(x => x).ToList();
+            return late[(int)(late.Count * 0.99)];
+        }
+        var raced = Racing(FeatureMode.Auto);
+        var unraced = Racing(FeatureMode.Off);
+        var rc = raced.Client;
+        var rs = raced.Server;
+        var stats = rc.Engine.GetSession(100).Stats;
+        Check(
+            rc.ReliableOutOfOrder == 0
+                && rs.ReliableOutOfOrder == 0
+                && rc.ReliableDelays.Count >= rs.ReliableSentCount - 200
+                && rs.ReliableDelays.Count >= rc.ReliableSentCount - 200,
+            $"raced reliable packets arrive once and in order: down {rc.ReliableDelays.Count}/{rs.ReliableSentCount}, "
+                + $"up {rs.ReliableDelays.Count}/{rc.ReliableSentCount}, out of order {rc.ReliableOutOfOrder}/{rs.ReliableOutOfOrder}"
+        );
+        Check(
+            unraced.Client.ReliableOutOfOrder == 0 && unraced.Server.ReliableOutOfOrder == 0,
+            "reliable packets stay in order with racing off"
+        );
+        var racedUp = P99(rs.ReliableDelays);
+        var plainUp = P99(unraced.Server.ReliableDelays);
+        Check(
+            racedUp < plainUp / 2
+                && P99(rc.ReliableDelays) < P99(unraced.Client.ReliableDelays) / 2,
+            $"racing cuts the reliable p99 at 20% loss: up {plainUp:F0} -> {racedUp:F0} ms, "
+                + $"down {P99(unraced.Client.ReliableDelays):F0} -> {P99(rc.ReliableDelays):F0} ms; "
+                + $"client delivered {stats.ReliableDelivered}, raced {stats.ReliableRaced}, duplicates {stats.ReliableDuplicates}"
+        );
+    }
+
+    // A numbered packet that never reaches the receiver must not hold back the
+    // rest for good: the game once read the bare transport for seconds while it
+    // loaded the world, and every packet behind the lost ones waited forever
+    {
+        uint? lostSmall = null,
+            lostMedium = null,
+            lostLarge = null;
+        var result = Run(
+            new LinkModel { BaseMs = 20 },
+            new LinkModel { BaseMs = 20 },
+            true,
+            true,
+            seconds: 30,
+            reliableHz: 20,
+            setup: (client, server) =>
+            {
+                // Above the size raced in fragments: only the transport carries it
+                server.ReliableSize = n =>
+                    n % 25 == 0 ? 100_000
+                    : n % 25 == 5 ? 5000
+                    : 200;
+                server.LoseReliable = (data, length) =>
+                {
+                    if (data[0] != Wire.Magic || data[1] != Wire.Reliable)
+                        return false;
+                    var seq = new Reader(data, 2).UInt();
+                    if (seq < 100)
+                        return false;
+                    if (lostLarge == null && length > 70_000)
+                        lostLarge = seq;
+                    else if (lostMedium == null && length > 1200 && length < 70_000)
+                        lostMedium = seq;
+                    else if (lostSmall == null && length <= 1200)
+                        lostSmall = seq;
+                    else
+                        return false;
+                    return true;
+                };
+            }
+        );
+        var c = result.Client;
+        var stats = c.Engine.GetSession(100).Stats;
+        var worst = c.ReliableDelays.Max(x => x.Delay);
+        Check(
+            lostSmall != null
+                && lostMedium != null
+                && lostLarge != null
+                && c.ReliableOutOfOrder == 0
+                && c.ReliableDelays.Count >= result.Server.ReliableSentCount - 5
+                && worst < 6000,
+            $"lost numbered packets are sent again: small #{lostSmall}, fragmented #{lostMedium}, large #{lostLarge}, "
+                + $"delivered {c.ReliableDelays.Count}/{result.Server.ReliableSentCount}, out of order {c.ReliableOutOfOrder}, "
+                + $"worst delay {worst:F0} ms, resends asked {stats.ResendsAsked}"
+        );
+    }
+
+    // Peers of 1.0.0 know nothing of racing: their Hello has 0 in its place, and
+    // their HelloAck ends before the flags
+    {
+        var end = new Endpoint(new Simulation(1), 100)
+        {
+            Peer = new Endpoint(new Simulation(1), 1),
+        };
+        var server = new StabilizerEngine(true, end);
+        var hello = new byte[Wire.HelloLength];
+        hello[0] = Wire.Magic;
+        hello[1] = Wire.Hello;
+        hello[2] = Wire.Version;
+        hello[3] = 1;
+        new StabilizerSettings().Write(hello, 7);
+        hello[7 + StabilizerSettings.SerializedLength - 2] = 0;
+        server.OnPacket(1, hello, hello.Length, 2, 0);
+        var legacyClient = server.GetSession(1);
+        Check(
+            !legacyClient.ReliableWrap
+                && !server.TrySend(1, new byte[] { Wire.GamePacketMagic, 1 }, 2, false, 2, 0),
+            "a 1.0.0 client's reliable packets are not raced"
+        );
+
+        var client = new StabilizerEngine(false, new Endpoint(new Simulation(1), 1))
+        {
+            ServerPeer = 5,
+        };
+        client.OnGamePacket(5, 0);
+        var session = client.GetSession(5);
+        var ack = new byte[Wire.HelloAckLength];
+        ack[0] = Wire.Magic;
+        ack[1] = Wire.HelloAck;
+        ack[2] = Wire.Version;
+        new Writer(ack, 3).UInt(session.Nonce);
+        client.OnPacket(5, ack, ack.Length, 2, 0);
+        Check(
+            session.Confirmed
+                && !session.ReliableWrap
+                && !client.TrySend(5, new byte[] { Wire.GamePacketMagic, 1 }, 2, false, 2, 0),
+            "with a 1.0.0 server reliable packets are not raced"
+        );
+    }
+
     // The profile of the last connection is applied before the first measurement
     var profiled = new StabilizerEngine(false, new Endpoint(new Simulation(1), 1))
     {
         ServerPeer = 5,
+        Settings = new StabilizerSettings { Jitter = FeatureMode.Auto },
         Profile = new NetworkProfile
         {
             ServerHasPlugin = true,

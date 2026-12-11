@@ -386,6 +386,9 @@ class Server:
         self.process: subprocess.Popen | None = None
         self.with_plugin = False
 
+    # Client plugin settings of the next launch, for example {"Jitter": "Off"}
+    settings: dict[str, str] = {}
+
     def prepare(self, with_plugin: bool) -> None:
         self.with_plugin = with_plugin
         shutil.rmtree(DS_DATA, ignore_errors=True)
@@ -525,6 +528,9 @@ class Client:
         self.api = Remote(slot.remote_port)
         self.process: subprocess.Popen | None = None
 
+    # Client plugin settings of the next launch, for example {"Jitter": "Off"}
+    settings: dict[str, str] = {}
+
     def prepare(self, with_plugin: bool) -> None:
         folders = [("remote", True)]
         if not STEAM_MODE:
@@ -538,11 +544,15 @@ class Client:
         # transport's reliable delivery without the plugin's extra traffic
         config = APPDATA / "Storage/NetworkStabilizer.cfg"
         config.unlink(missing_ok=True)
+        settings = dict(self.settings)
         if os.environ.get("SE2653_FEATURES_OFF") == "1":
+            settings.update(Jitter="Off", Fec="Off", Duplicate="Off")
+        if settings:
             config.parent.mkdir(parents=True, exist_ok=True)
             config.write_text(
                 '<?xml version="1.0" encoding="utf-8"?>\n<Config>'
-                "<Jitter>Off</Jitter><Fec>Off</Fec><Duplicate>Off</Duplicate></Config>\n"
+                + "".join(f"<{k}>{v}</{k}>" for k, v in settings.items())
+                + "</Config>\n"
             )
         (APPDATA / "Remote.cfg").write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -1203,8 +1213,61 @@ class Rig:
             )
             self.shape(None)
 
+    # Case 6: the game's own health with and without the client plugin, per netem
+    # level, each join starting from an empty profile. No probes: they would add
+    # traffic to one side of the comparison only.
+    def matrix(self) -> None:
+        self.ensure_server(True)
+        for level in self.args.matrix_levels.split("|"):
+            for variant in self.args.matrix_variants.split("|"):
+                # "off", "on", or "on" with client settings: "on Jitter=Off"
+                words = variant.split()
+                plugin = words[0] == "on"
+                self.client.settings = dict(w.split("=", 1) for w in words[1:])
+                case = f"{variant:3} {level or 'no netem'}"
+                # A variant listed again is a repeat: keep each one's results
+                repeat = sum(1 for key in self.report.metrics if key.startswith(case))
+                if repeat:
+                    case += f" #{repeat + 1}"
+                label = f"matrix-{len(self.report.metrics)}"
+                self.shape(level or None)
+                shutil.rmtree(
+                    APPDATA / "Storage/NetworkStabilizer/Profiles", ignore_errors=True
+                )
+                started = time.monotonic()
+                try:
+                    self.launch_client(plugin, timeout=600)
+                except (TimeoutError, RuntimeError) as e:
+                    self.report.check(case, "client joins", False, str(e))
+                    self.stop_client(label)
+                    self.report.metrics[case] = {"join_s": None}
+                    self.shape(None)
+                    continue
+                joined = time.monotonic() - started
+                samples: list = []
+                self.held(case, self.args.hold, samples)
+                self.save_samples(label, samples)
+                self.report.metrics[case] = {
+                    "join_s": round(joined),
+                    **self.report.metrics.pop(label),
+                }
+                client = self.stop_client(label)
+                if plugin:
+                    links = link_lines(client)
+                    if links:
+                        log(f"{case} last Link: {links[-1]['line']}")
+                    found = errors(client)
+                    self.report.check(
+                        case,
+                        "no NetworkStabilizer errors in the client log",
+                        not found,
+                        " | ".join(found[:3]),
+                    )
+                self.shape(None)
+
     def run(self) -> int:
         cases = {
+            "matrix": self.matrix,
             "both": self.both,
             "client_only": self.client_only,
             "server_only": self.server_only,
@@ -1234,6 +1297,7 @@ class Rig:
         if self.report.metrics:
             print("\nClient health (Remote /v1/perf/health, 5 s samples):")
             keys = [
+                "join_s",
                 "samples",
                 "ping_ms",
                 "ping_max_ms",
@@ -1243,10 +1307,12 @@ class Rig:
                 "pos_jumps",
                 "server_sim",
             ]
-            print(f"{'case':12} " + " ".join(f"{k:>14}" for k in keys))
+            width = max(12, *(len(label) for label in self.report.metrics))
+            print(f"{'case':{width}} " + " ".join(f"{k:>14}" for k in keys))
             for label, values in self.report.metrics.items():
                 print(
-                    f"{label:12} " + " ".join(f"{str(values.get(k)):>14}" for k in keys)
+                    f"{label:{width}} "
+                    + " ".join(f"{str(values.get(k)):>14}" for k in keys)
                 )
         if self.report.probes:
             print(
@@ -1341,6 +1407,27 @@ def main() -> int:
         "--probe-levels",
         default="|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%|delay 40ms 10ms loss 60%",
         help="netem settings of the reliable case, separated by |, empty for none",
+    )
+    parser.add_argument(
+        "--matrix-levels",
+        default="|".join(
+            (
+                "",
+                "delay 40ms 20ms distribution normal",
+                "delay 40ms 10ms loss 5%",
+                "delay 40ms 10ms loss 20%",
+                "delay 40ms loss gemodel 2% 40% 100% 0%",
+                "delay 40ms 10ms reorder 25% 50% duplicate 5%",
+                "delay 150ms 30ms loss 2%",
+            )
+        ),
+        help="netem settings of the matrix case, separated by |, empty for none",
+    )
+    parser.add_argument(
+        "--matrix-variants",
+        default="off|on",
+        help="client setups of the matrix case, separated by |: off (no client "
+        "plugin), on, or on with settings, like 'on Jitter=Off Reorder=Off'",
     )
     args = parser.parse_args()
     if "reliable" in args.cases.split(","):

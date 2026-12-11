@@ -16,6 +16,10 @@ Cases, each under `delay 40ms 20ms distribution normal loss 5%` unless noted:
 | `server_only` | plugin | none | joined 2 min, the server never logs `Stabilizing the link of` |
 | `baseline` | plugin | plugin | no netem, joined 2 min: the reference for the health table |
 | `client_only` | none | plugin | joined 2 min, `Offering a stabilized link` but never `link stabilized` |
+| `reliable` | plugin | plugin | one join per `--probe-levels` netem level, with probes: how much later reliable packets arrive than unreliable ones, both ways |
+| `matrix` | plugin | per variant | one join per `--matrix-levels` level and `--matrix-variants` client setup, each from an empty profile: the game's health with and without the client plugin |
+
+`--cases` picks them, the first four run by default.
 
 Every case also checks that no `NetworkStabilizer` error or exception is in the
 logs. The summary ends with a table of the client's `/v1/perf/health` samples
@@ -75,3 +79,37 @@ in the loaders' caches.
 SE2653_HUB=~/ws/tmp/se2653-hub python3 Tests/game/game_rig.py run --no-netns --cases baseline
 SE2653_HUB=~/ws/tmp/se2653-hub python3 Tests/game/game_rig.py run --cases both
 ```
+
+## Comparing with and without the plugin
+
+The `matrix` case joins once per netem level and client setup and prints the
+health table with the join time. A setup is `off` (no client plugin, the
+server plugin then does nothing), `on`, or `on` with client settings. It sends
+no probes, they would add traffic to one side only. A setup listed twice is
+run twice, for a second sample.
+
+```bash
+python3 Tests/game/game_rig.py run --cases matrix \
+    --matrix-levels "|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%" \
+    --matrix-variants "off|on|on Jitter=Auto MaxHoldMs=50"
+```
+
+The game's ping is the round trip of its state packets, so it shows the input
+lag the plugin adds or saves.
+
+## Over Steam
+
+Steam can't join through netem inside a namespace, so `steam_pair.sh` runs the
+server on this host and the client on another host of the LAN over ssh, and
+shapes the UDP between the two with netem on this host's interface (sudo, both
+ways through an ifb device). The server query the game sends before joining is
+left unshaped: the game sends it only once. `CASES=matrix` compares setups
+like above, the default is the `reliable` case:
+
+```bash
+CASES=matrix Tests/game/steam_pair.sh "|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%"
+```
+
+The client host needs the game, Pulsar with the Remote plugin, a Magnetar seed
+and a Steam account logged in; the variables at the top of the script name
+them.

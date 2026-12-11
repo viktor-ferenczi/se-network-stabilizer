@@ -73,8 +73,20 @@ public class Endpoint : IStabilizerTransport
     public long PacketsOnWire;
     public long WrappedSent;
     public readonly List<double> SentTimes = new();
+
+    // Reliable game packets: the delays seen, and the ones out of order or repeated
+    public readonly List<(double Sent, double Delay)> ReliableDelays = new();
+    public long ReliableSentCount;
+    public long ReliableOutOfOrder;
+    private uint reliableExpected;
+    private uint reliableCounter;
     private uint counter;
     private double lastReliable;
+
+    // Size of the n-th reliable game packet; lost transport packets (the
+    // transport never loses one, but a reader bypassing the plugin can take it)
+    public Func<long, int> ReliableSize;
+    public Func<byte[], int, bool> LoseReliable;
 
     public Endpoint(Simulation sim, ulong id)
     {
@@ -88,9 +100,11 @@ public class Endpoint : IStabilizerTransport
         var data = new byte[Math.Max(size, 20)];
         data[0] = Wire.GamePacketMagic;
         data[1] = (byte)(reliable ? 1 : 0);
-        var c = reliable ? 0 : counter++;
+        var c = reliable ? reliableCounter++ : counter++;
         if (!reliable)
             SentTimes.Add(Sim.Now);
+        else
+            ReliableSentCount++;
         BitConverter.GetBytes(c).CopyTo(data, 8);
         BitConverter.GetBytes(Sim.Now).CopyTo(data, 12);
         if (Engine != null && Engine.TrySend(Peer.Id, data, data.Length, !reliable, 2, Sim.Now))
@@ -114,12 +128,19 @@ public class Endpoint : IStabilizerTransport
         BytesOnWire += length;
         PacketsOnWire++;
         var r = Sim.Random;
+        if (reliable && LoseReliable != null && LoseReliable(data, length))
+            return;
         if (reliable)
         {
-            // Reliable: never lost, kept in order, a loss costs a retransmission
+            // Reliable: never lost, kept in order, each loss costs a resend after
+            // a timeout that doubles, as in real transports
             var t = Sim.Now + Out.Delay(r, Sim.Now);
-            if (Out.Drop(r))
-                t += 2 * Out.BaseMs + 50;
+            var timeout = 2 * Out.BaseMs + 50;
+            while (Out.Drop(r))
+            {
+                t += timeout;
+                timeout *= 2;
+            }
             lastReliable = Math.Max(lastReliable, t);
             Sim.At(lastReliable, () => Peer.WireReceive(data, length));
             return;
@@ -190,7 +211,14 @@ public class Endpoint : IStabilizerTransport
     public void Deliver(ulong peer, byte[] data, int length, int channel)
     {
         if (data[1] != 0)
-            return; // reliable, not measured
+        {
+            // The peer's reliable packets: each once, in order
+            if (BitConverter.ToUInt32(data, 8) != reliableExpected++)
+                ReliableOutOfOrder++;
+            var sent = BitConverter.ToDouble(data, 12);
+            ReliableDelays.Add((sent, Sim.Now - sent));
+            return;
+        }
         Received.Add((BitConverter.ToUInt32(data, 8), BitConverter.ToDouble(data, 12), Sim.Now));
     }
 }

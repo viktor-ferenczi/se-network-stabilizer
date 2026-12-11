@@ -19,10 +19,14 @@ any order. On a bad link this shows up as rubber banding and stutter. The
 plugins work on these packets, in both directions, for each player separately:
 
 - Duplicate packets are dropped and reordered packets are put back in order.
-- A jitter buffer measures the P99 of the packet delay and holds every packet
-  until it is that old, so the game receives them at a steady pace. This costs
-  latency: the game sees the P99 delay instead of the typical one. A packet
-  arriving more than 10% later than the P99 counts as lost.
+  A missing packet holds back the later ones for at most 20 ms, then the game
+  gets them without it, and the missing one is dropped if it comes later. The
+  game would apply such a late state packet out of order, which made the
+  character jump in tests.
+- An optional jitter buffer measures the P99 of the packet delay and holds
+  every packet until it is that old, so the game receives them at a steady
+  pace. It is off by default: the game copes with jitter itself, and in game
+  tests the buffer only added lag.
 - Lost packets are rebuilt from Reed-Solomon parity packets. Packets sent
   within a short window (30 ms by default) form a group, and the parity is sized
   from the loss the other end reports, so that at most 0.5% of the packets stay
@@ -30,13 +34,24 @@ plugins work on these packets, in both directions, for each player separately:
 - Above 50% loss, error correction stops paying off: every packet is sent 2 to
   4 times instead, the copies about 10% of the P99 delay apart.
 
-Reliable packets (chat, block changes, world download) pass through unchanged:
-Steam already resends and orders them.
+Reliable packets (chat, block changes, world download, acknowledgements) are
+resent and ordered by the transport, but on a lossy link its resend timer
+backs off: at 20% loss a reliable packet can arrive seconds late, and every
+packet behind it waits. Reliable racing shortens that wait:
 
-Each end measures what it receives (delay, loss, loss bursts) and reports it to
-the other end four times a second. The delay estimate is the P99 of the last
-10 seconds, smoothed by a Kalman filter. A loss estimate, also Kalman filtered,
-sets the parity.
+- Both ends number their reliable packets and still send them through the
+  transport.
+- Each packet also travels as a copy in the unreliable stream, protected by
+  the same parity or copies as the game's own unreliable packets. Packets
+  larger than a datagram, up to 64 KB, are copied in fragments.
+- The receiver delivers each reliable packet once and in order, from
+  whichever arrives first. When a packet is still missing a FEC window after
+  a later one arrived, it asks the sender for the copy again, every 60 ms; the
+  fragments of a larger packet go again at most every 250 ms.
+
+Racing is on while the measured loss is above the FEC min loss. Below that the
+packets are still numbered, and a numbered packet that never arrives is sent
+again, so it can't hold back the ones after it.
 
 ### Handshake
 
@@ -44,7 +59,8 @@ After joining a dedicated server, the client sends a Hello carrying its
 settings. Its first byte is never the first byte of a game packet, so a server
 without the plugin discards it as a malformed packet. A server with the plugin
 answers, and both ends start wrapping their unreliable packets. The client never
-wraps anything before that answer.
+wraps anything before that answer. Reliable packets are numbered only when both
+plugins support it: a 1.0.0 plugin on either end leaves them as they are.
 
 ### Network profiles
 
@@ -61,7 +77,8 @@ Off setting; Auto decides from the measured network.
 | Option | Default | Meaning |
 |---|---|---|
 | Reorder | Auto (on) | Put reordered packets back in order |
-| Jitter | Auto | Jitter buffer, on above the jitter threshold |
+| Max hold | 20 ms | How long a missing packet holds back the later ones |
+| Jitter | Off | Jitter buffer, Auto turns it on above the jitter threshold |
 | Error correction | Auto | Parity packets, on above the minimum loss |
 | Duplicate | Auto | Copies instead of parity, on above the duplicate loss |
 | Jitter threshold | 10 ms | P99 delay variation that turns the jitter buffer on |
@@ -74,11 +91,13 @@ Off setting; Auto decides from the measured network.
 | Duplicate loss | 50% | Loss that switches to copies |
 | Max copies | 3 | Copies of each packet, the original included |
 | Kalman ratio | 7.07 | Measurement to process noise ratio of the delay filter |
+| Reliable racing | Auto | Unreliable copies of reliable packets up to 64 KB, on above the FEC min loss |
 
 Changed settings apply from the next connection.
 
 Server: `Storage/NetworkStabilizer.cfg` in the server's data folder limits what
-clients may ask for: `AllowJitter`, `AllowFec`, `AllowDuplicate`, `MaxDelayMs`
+clients may ask for: `AllowJitter`, `AllowFec`, `AllowDuplicate`,
+`AllowReliable`, `MaxDelayMs`
 (1000), `MaxFecOverheadPercent` (200) and `MaxCopies` (4). `Enabled` false
 turns the plugin off for new links, `LogSessions` logs each link's start and
 statistics.
@@ -86,17 +105,20 @@ statistics.
 ## Limitations
 
 - Only dedicated servers. Lobby games hosted by a player are left alone.
-- The jitter buffer adds latency by design, up to the P99 of the delay plus the
-  FEC window while parity is in use.
+- The jitter buffer, when turned on, adds latency by design: up to the P99 of
+  the delay plus the FEC window while parity is in use.
+- A packet rebuilt from parity reaches the game only if that happens within
+  the max hold, later it is dropped. In a game test at 20% loss 1174 packets
+  were rebuilt in time and 904 stayed lost.
+- Direct Transport sends unreliable packets over 500 bytes reliably. The
+  plugin leaves those alone and stabilizes only the smaller ones, such as the
+  client's input packets.
 - Error correction covers random loss well. Long loss bursts need more parity
   than the default overhead allows, so only part of them can be rebuilt.
 - The bandwidth needed grows with the loss: about +55% at 5% loss, +135% at
   20%, and 3x in duplicate mode. At low packet rates a FEC group holds only a
   few packets, so the parity costs more: in the game's own downlink (about 38
   state packets a second) 5% loss took about 85% extra packets.
-- In a game test under netem `delay 40ms 20ms loss 5%` the game's ping went
-  from about 131 ms to about 253 ms: the jitter buffer holds packets to the P99
-  delay in both directions.
 
 ## Tests
 
@@ -110,6 +132,12 @@ delay estimates over time.
 `Tests/netem/run-netem.sh [seconds]` sends the same traffic over real UDP
 sockets shaped by the kernel's netem. It needs no root: it creates a private
 user and network namespace and shapes its loopback interface.
+
+Two environment variables help diagnose a link, on the client and the server
+alike: `NETWORK_STABILIZER_TRACE=1` logs the loss and delay estimates of each
+link's first minute, and `NETWORK_STABILIZER_PROBE_MS=100` sends a reliable
+and an unreliable probe every 100 ms and logs how much later the reliable ones
+arrive.
 
 `Tests/game/game_rig.py run` starts a dedicated server and a headless client
 with Direct Transport inside such a namespace, with netem on the game's UDP
@@ -125,8 +153,10 @@ setup (`Directory.Build.props.user`, deployment, development folders).
 - `Shared/Stabilizer`: the protocol, free of game types, so the tests run
   without the game.
 - `Shared/Network`: the `IMyPeer2Peer` wrapper and the hook that installs it.
-  It replaces the networking service `MyGameService` caches, so it works with
-  any transport (Steam, EOS, Direct Transport) and patches no game method.
+  The hook puts the wrapper into the networking service's own `Peer2Peer`
+  field (Steam, Direct Transport) or replaces the service `MyGameService`
+  caches (EOS), and installs it again on every service change. It patches no
+  game method.
 - `ClientPlugin`, `ServerPlugin`: configuration, profiles and logging.
 
 Report bugs as GitHub issues of this repository.

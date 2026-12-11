@@ -62,20 +62,19 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
 
     #region IStabilizerTransport
 
-    void IStabilizerTransport.Send(
-        ulong peer,
-        byte[] data,
-        int length,
-        bool reliable,
-        int channel
-    ) =>
-        Inner.SendPacket(
-            peer,
-            data,
-            length,
-            reliable ? MyP2PMessageEnum.Reliable : MyP2PMessageEnum.Unreliable,
-            channel
-        );
+    void IStabilizerTransport.Send(ulong peer, byte[] data, int length, bool reliable, int channel)
+    {
+        if (
+            !Inner.SendPacket(
+                peer,
+                data,
+                length,
+                reliable ? MyP2PMessageEnum.Reliable : MyP2PMessageEnum.Unreliable,
+                channel
+            )
+        )
+            Engine.OnSendRefused(data, length, reliable);
+    }
 
     void IStabilizerTransport.Deliver(ulong peer, byte[] data, int length, int channel)
     {
@@ -209,7 +208,7 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
         Inner.BeginFrameProcessing();
         lock (sync)
         {
-            Engine.MaxPayload = Inner.MTUSize - Wire.Overhead;
+            Engine.MaxPayload = DatagramSize - Wire.Overhead;
 
             polledCopy.Clear();
             polledCopy.AddRange(polled);
@@ -228,6 +227,13 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
             Engine.Close(remotePeerId);
         return Inner.CloseSession(remotePeerId);
     }
+
+    // The largest packet the transport sends as a single unreliable datagram.
+    // Direct Transport reports 1200 but leaves LiteNetLib at its 508 byte starting
+    // MTU, and sends anything larger as a reliable packet: ours would queue
+    // behind its resends for seconds on a lossy link.
+    private int DatagramSize =>
+        Inner.GetType().Name == "UdpPeer2Peer" ? Math.Min(500, Inner.MTUSize) : Inner.MTUSize;
 
     // The game sizes its packets to this, leaving room for our header
     public int MTUSize => Inner.MTUSize - Wire.Overhead;

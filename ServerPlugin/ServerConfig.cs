@@ -10,6 +10,7 @@ public class ServerConfig : PluginConfig
     private bool allowJitter = true;
     private bool allowFec = true;
     private bool allowDuplicate = true;
+    private bool allowReliable = true;
     private int maxDelayMs = 1000;
     private int maxFecOverheadPercent = 200;
     private int maxCopies = 4;
@@ -31,6 +32,12 @@ public class ServerConfig : PluginConfig
     {
         get => allowDuplicate;
         set => SetValue(ref allowDuplicate, value);
+    }
+
+    public bool AllowReliable
+    {
+        get => allowReliable;
+        set => SetValue(ref allowReliable, value);
     }
 
     public int MaxDelayMs
@@ -63,6 +70,7 @@ public class ServerConfig : PluginConfig
             AllowJitter = AllowJitter,
             AllowFec = AllowFec,
             AllowDuplicate = AllowDuplicate,
+            AllowReliable = AllowReliable,
             MaxDelayMs = MaxDelayMs,
             MaxFecOverheadPercent = MaxFecOverheadPercent,
             MaxCopies = MaxCopies,
