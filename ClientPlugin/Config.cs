@@ -136,7 +136,7 @@ public class Config : PluginConfig
         set => SetValue(ref hostMaxCopies, value);
     }
 
-    [Separator("Joining a server or a friend's game (Auto: from the measured network)")]
+    [Separator("Joining a game (Auto: decided from the measured network)")]
     [Checkbox(
         description: "Stabilizes your link when you join a dedicated server\nor a friend's game that runs the Network Stabilizer.\nOn others it does nothing."
     )]
