@@ -63,7 +63,11 @@ TC = "/usr/sbin/tc"
 # server runs on another host that shapes the traffic between the two (`serve`
 # there, SE2653_REMOTE_SERVER=<ip>:<port> here); see README.md.
 STEAM_MODE = os.environ.get("SE2653_STEAM_MODE") == "1"
-REMOTE_SERVER = os.environ.get("SE2653_REMOTE_SERVER")
+# Friends game: the lobby the client joins, hosted by `host` on another host
+JOIN_LOBBY = os.environ.get("SE2653_JOIN_LOBBY")
+REMOTE_SERVER = os.environ.get("SE2653_REMOTE_SERVER") or (
+    f"lobby {JOIN_LOBBY}" if JOIN_LOBBY else None
+)
 HOST_IP = (
     os.environ.get("SE2653_HOST_IP")
     or (
@@ -83,7 +87,10 @@ CLIENT_NAME = "Stabilizer"
 LOG_PREFIX = "NetworkStabilizer: "
 
 PULSAR_DIR = HOME / f".se-test/{TASK}-c0"
-PULSAR_DATA = PULSAR_DIR / "Interim"
+# Older Pulsar builds keep their data in Legacy/
+PULSAR_DATA = PULSAR_DIR / (
+    "Legacy" if (PULSAR_TEMPLATE / "Legacy/Sources").exists() else "Interim"
+)
 APPDATA = HOME / f".se-test/{TASK}-c0-data"
 DS_ROOT = HOME / f".se-test/{TASK}-ds0"
 DS_CONFIG = DS_ROOT / "magnetar"
@@ -244,7 +251,7 @@ def setup_client() -> None:
             elif entry.is_file():
                 shutil.copy2(entry, PULSAR_DIR / entry.name)
         shutil.copytree(
-            PULSAR_TEMPLATE / "Interim",
+            PULSAR_TEMPLATE / PULSAR_DATA.name,
             PULSAR_DATA,
             symlinks=True,
             ignore=shutil.ignore_patterns("Preloader", "*.log"),
@@ -310,6 +317,11 @@ def setup(client: bool = True) -> None:
         register_hub(sources, HUB)
         register_hub(PULSAR_DATA / "Sources/sources.xml", HUB)
 
+    world_template()
+
+
+def world_template() -> None:
+    """The test world, hosted online"""
     if not (WORLD_TEMPLATE / WORLD_NAME).exists():
         WORLD_TEMPLATE.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(WORLD_ZIP) as archive:
@@ -538,6 +550,9 @@ class Client:
     # Client plugin settings of the next launch, for example {"Jitter": "Off"}
     settings: dict[str, str] = {}
 
+    # Hosts a friends game instead of joining one (`host`)
+    hosting = False
+
     def prepare(self, with_plugin: bool) -> None:
         folders = [("remote", True)]
         if not STEAM_MODE:
@@ -606,7 +621,13 @@ class Client:
             "640x480",
         ]
         if STEAM_MODE:
-            argv += ["+connect", REMOTE_SERVER or f"{HOST_IP}:{self.slot.server_port}"]
+            if JOIN_LOBBY:
+                argv += ["+connect_lobby", JOIN_LOBBY]
+            elif not self.hosting:
+                argv += [
+                    "+connect",
+                    REMOTE_SERVER or f"{HOST_IP}:{self.slot.server_port}",
+                ]
         else:
             argv[1:1] = ["-lazySteam"]
             argv += [
@@ -618,8 +639,18 @@ class Client:
                 "--connect",
                 f"127.0.0.1:{self.slot.server_port}",
             ]
+        command = run_test("3.7", argv)
+        if self.hosting:
+            # The host is a Steam client on a machine where people play too
+            command = [
+                str(PARALLEL / "steam-slot.sh"),
+                "se1",
+                str(APPDATA),
+                "--",
+                *command,
+            ]
         self.process = subprocess.Popen(
-            run_test("3.7", argv),
+            command,
             cwd=PULSAR_DIR,
             env={**os.environ, "PULSAR_NO_RENDER": "true"},
             stdout=open(self.out_file, "w"),
@@ -628,7 +659,8 @@ class Client:
             start_new_session=True,
         )
         CLIENT_PID.write_text(str(self.process.pid))
-        self.wait_joined(timeout)
+        if not self.hosting:
+            self.wait_joined(timeout)
 
     def alive(self) -> bool:
         return self.process is not None and self.process.poll() is None
@@ -1385,11 +1417,77 @@ def serve() -> int:
     return 0
 
 
+def host() -> int:
+    """Hosts the world as a Steam friends game with the client plugin, for a
+    client on another host to join (SE2653_JOIN_LOBBY there), until
+    APPDATA/stop appears. SE2653_HOST_SETTINGS sets client plugin options, like
+    'Host=false HostAllowFec=false'."""
+    for path in (PULSAR_TEMPLATE / "Interim.bin", BIN64, WORLD_ZIP):
+        if not path.exists():
+            sys.exit(f"Missing {path}")
+    setup_client()
+    world_template()
+    slot = Slot(claim_slot())
+    stop_file = APPDATA / "stop"
+    client = Client(slot)
+    client.hosting = True
+    client.settings = dict(
+        item.split("=", 1)
+        for item in os.environ.get("SE2653_HOST_SETTINGS", "").split()
+    )
+    try:
+        client.prepare(True)
+        stop_file.unlink(missing_ok=True)
+        world = APPDATA / "Saves" / WORLD_NAME
+        shutil.rmtree(world, ignore_errors=True)
+        shutil.copytree(WORLD_TEMPLATE / WORLD_NAME, world)
+        client.start()
+        deadline = time.monotonic() + 600
+        while True:
+            if not client.alive():
+                log(f"The host exited, see {client.out_file}")
+                return 1
+            if time.monotonic() > deadline:
+                log("The host did not reach the main menu")
+                return 1
+            try:
+                if any(
+                    "MainMenu" in x["type"] for x in client.api.get("/v1/ui/screens")
+                ):
+                    break
+            except Exception:  # noqa: BLE001 -- not up yet
+                pass
+            time.sleep(3)
+        mode = os.environ.get("SE2653_HOST_MODE", "FRIENDS")
+        client.api.call(
+            "POST", "/v1/game/load", {"path": str(world), "onlineMode": mode}
+        )
+        client.wait_joined(600)
+        lobby = re.findall(r"Hosting the game (\d+)", client.text())
+        log(
+            f"Hosting lobby {lobby[-1] if lobby else '?'} ({mode}), touch {stop_file} to stop"
+        )
+        while not stop_file.exists():
+            if not client.alive():
+                log("The host exited")
+                return 1
+            time.sleep(2)
+    finally:
+        text = client.text() if client.log_file.exists() else ""
+        client.stop()
+        release_slot(slot.n)
+        out = RESULTS / time.strftime("%Y%m%dT%H%M%SZ-host", time.gmtime())
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "host.log").write_text(text, encoding="utf-8")
+        log(f"Host log: {out / 'host.log'}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("command", choices=("run", "setup", "stop", "serve"))
+    parser.add_argument("command", choices=("run", "setup", "stop", "serve", "host"))
     parser.add_argument("--cases", default="both,server_only,baseline,client_only")
     parser.add_argument("--netem", default=NETEM)
     parser.add_argument(
@@ -1449,6 +1547,8 @@ def main() -> int:
         return 0
     if args.command == "serve":
         return serve()
+    if args.command == "host":
+        return host()
 
     # The run lives in a private user and network namespace: netem on its loopback
     if args.no_netns or STEAM_MODE:
