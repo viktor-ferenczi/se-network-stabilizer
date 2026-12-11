@@ -11,6 +11,10 @@ an unsteady latency, lost packets or packets arriving out of order.
 
 On a server without the server plugin the client plugin does nothing either.
 
+The client plugin also works in multiplayer games hosted by a player. The host
+needs the client plugin too: while hosting, it takes the server plugin's role
+for the friends who join with the plugin.
+
 ## What it does
 
 The game sends its state updates (positions, physics, inputs) as unreliable
@@ -55,12 +59,13 @@ again, so it can't hold back the ones after it.
 
 ### Handshake
 
-After joining a dedicated server, the client sends a Hello carrying its
-settings. Its first byte is never the first byte of a game packet, so a server
-without the plugin discards it as a malformed packet. A server with the plugin
-answers, and both ends start wrapping their unreliable packets. The client never
-wraps anything before that answer. Reliable packets are numbered only when both
-plugins support it: a 1.0.0 plugin on either end leaves them as they are.
+After joining a dedicated server or a friend's game, the client sends a Hello to
+the host carrying its settings. Its first byte is never the first byte of a game
+packet, so a host without the plugin discards it as a malformed packet. A host
+with the plugin answers, and both ends start wrapping their unreliable packets.
+The client never wraps anything before that answer. Reliable packets are
+numbered only when both plugins support it: a 1.0.0 plugin on either end leaves
+them as they are.
 
 ### Network profiles
 
@@ -71,8 +76,14 @@ no loss, and no server plugin until the server answers.
 
 ## Configuration
 
-Client: open the plugin's settings in Pulsar. Every feature has an Auto, On and
-Off setting; Auto decides from the measured network.
+Client: open the plugin's settings in Pulsar. The first section, "Hosting a
+game for friends", applies only while you host a multiplayer game: it turns
+stabilizing the friends who join on or off and limits what they may ask for,
+like the server's config file below. It has no effect when you join a
+dedicated server or a friend's game.
+
+The rest applies when you join. Every feature has an Auto, On and Off setting;
+Auto decides from the measured network.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -104,7 +115,8 @@ start, mode changes and statistics.
 
 ## Limitations
 
-- Only dedicated servers. Lobby games hosted by a player are left alone.
+- A game hosted by a player is stabilized only if the host runs the client
+  plugin too.
 - The jitter buffer, when turned on, adds latency by design: up to the P99 of
   the delay plus the FEC window while parity is in use.
 - A packet rebuilt from parity reaches the game only if that happens within
