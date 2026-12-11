@@ -52,6 +52,9 @@ MAGNETAR = env_path("SE2653_MAGNETAR", HOME / ".se-test/se2199-magnetar2415")
 # GitHub/ with the core plugin builds it pins), to start from without GitHub.
 # The newest one whose builds are of this Magnetar version when not given.
 MAGNETAR_SEED = os.environ.get("SE2653_MAGNETAR_SEED")
+# A plugin hub folder (Plugins/*.xml): load both plugins from GitHub through its
+# entries, the way players get them, instead of compiling this working copy
+HUB = os.environ.get("SE2653_HUB")
 REMOTE_REPO = env_path("SE2653_REMOTE", HOME / "ws/se/se1/plugins/remote")
 WORLD_ZIP = REMOTE_REPO / "Worlds/RemoteAPITestEarthPlanet.zip"
 TC = "/usr/sbin/tc"
@@ -130,20 +133,48 @@ def register_source(sources: Path, name: str, folder: Path, file: str) -> None:
     for plugin in local.findall("LocalPlugin"):
         if plugin.findtext("Name") == name:
             local.remove(plugin)
-    plugin = ET.SubElement(local, "LocalPlugin")
-    for tag, value in (
-        ("Name", name),
-        ("Folder", str(folder)),
-        ("File", file),
-        ("Enabled", "true"),
-    ):
-        ET.SubElement(plugin, tag).text = value
+    # With a hub folder the dev folder stays out: it would win over the hub
+    # entry of the same Id
+    if not HUB:
+        plugin = ET.SubElement(local, "LocalPlugin")
+        for tag, value in (
+            ("Name", name),
+            ("Folder", str(folder)),
+            ("File", file),
+            ("Enabled", "true"),
+        ):
+            ET.SubElement(plugin, tag).text = value
     # A pre-warmed hub source is never re-resolved: there is no GitHub in the namespace
     age = root.find("MaxSourceAge")
     if age is None:
         age = ET.SubElement(root, "MaxSourceAge")
     age.text = "8760"
     tree.write(sources, encoding="utf-8", xml_declaration=True)
+
+
+def register_hub(sources: Path, folder: str) -> None:
+    tree = ET.parse(sources)
+    root = tree.getroot()
+    hubs = root.find("LocalHubSources")
+    if hubs is None:
+        hubs = ET.SubElement(root, "LocalHubSources")
+    for hub in list(hubs):
+        hubs.remove(hub)
+    hub = ET.SubElement(hubs, "LocalHub")
+    for tag, value in (("Name", "se2653"), ("Folder", folder), ("Enabled", "true")):
+        ET.SubElement(hub, tag).text = value
+    tree.write(sources, encoding="utf-8", xml_declaration=True)
+
+
+def plugin_profile(
+    folders: list[tuple[str, bool]], hub: tuple[str, ...], plugin: str | None
+) -> str:
+    """Profile with our plugin from the hub folder, if one is set, else from source"""
+    if plugin and HUB:
+        hub += (plugin,)
+    elif plugin:
+        folders = folders + [(plugin, False)]
+    return profile_xml(folders, hub)
 
 
 def profile_xml(folders: list[tuple[str, bool]], hub: tuple[str, ...] = ()) -> str:
@@ -241,6 +272,9 @@ def setup() -> None:
     register_source(
         sources, "se-network-stabilizer", REPO, "NetworkStabilizerServer.xml"
     )
+    if HUB:
+        register_hub(sources, HUB)
+        register_hub(PULSAR_DATA / "Sources/sources.xml", HUB)
 
     if not (WORLD_TEMPLATE / WORLD_NAME).exists():
         WORLD_TEMPLATE.mkdir(parents=True, exist_ok=True)
@@ -352,10 +386,12 @@ class Server:
 
         # Direct Transport from the hub: its dev folder needs a NuGet restore,
         # which can't reach nuget.org from the namespace
-        folders = [(SERVER_PLUGIN, False)] if with_plugin else []
         (DS_CONFIG / "Profiles").mkdir(exist_ok=True)
         (DS_CONFIG / "Profiles/Current.xml").write_text(
-            profile_xml(folders, hub=("direct-transport",)), encoding="utf-8"
+            plugin_profile(
+                [], ("direct-transport",), SERVER_PLUGIN if with_plugin else None
+            ),
+            encoding="utf-8",
         )
 
     def start(self, timeout: float = 1200) -> None:
@@ -456,10 +492,9 @@ class Client:
 
     def prepare(self, with_plugin: bool) -> None:
         folders = [("remote", True), ("direct-transport", True)]
-        if with_plugin:
-            folders.append((CLIENT_PLUGIN, False))
         (PULSAR_DATA / "Profiles/Current.xml").write_text(
-            profile_xml(folders), encoding="utf-8"
+            plugin_profile(folders, (), CLIENT_PLUGIN if with_plugin else None),
+            encoding="utf-8",
         )
         APPDATA.mkdir(parents=True, exist_ok=True)
         (APPDATA / "Remote.cfg").write_text(
@@ -720,6 +755,10 @@ class Rig:
         self.launches = 0
 
     def shape(self, spec: str | None) -> None:
+        if self.args.no_netns:
+            if spec:
+                raise RuntimeError("netem needs the network namespace")
+            return
         subprocess.run([TC, "qdisc", "del", "dev", "lo", "root"], capture_output=True)
         if not spec:
             log("netem off")
@@ -1146,6 +1185,12 @@ def main() -> int:
     parser.add_argument(
         "--hold-both", type=float, default=180, help="seconds joined in case 1"
     )
+    parser.add_argument(
+        "--no-netns",
+        action="store_true",
+        help="run on the host's network, without netem (baseline case only); "
+        "lets the loaders download a hub plugin from GitHub",
+    )
     args = parser.parse_args()
 
     if args.command == "stop":
@@ -1157,14 +1202,17 @@ def main() -> int:
         return 0
 
     # The run lives in a private user and network namespace: netem on its loopback
-    if os.environ.get("SE2653_NETNS") != "1":
+    if args.no_netns:
+        setup()
+    elif os.environ.get("SE2653_NETNS") != "1":
         setup()
         os.execvpe(
             "unshare",
             ["unshare", "-rn", sys.executable, *sys.argv],
             {**os.environ, "SE2653_NETNS": "1"},
         )
-    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    if not args.no_netns:
+        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     slot = Slot(claim_slot())
     log(
         f"Slot {slot.n}: Remote {slot.remote_port}, server {slot.server_port}, client id {slot.client_id}"
