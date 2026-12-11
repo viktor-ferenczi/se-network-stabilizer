@@ -35,7 +35,7 @@ public class Config : PluginConfig
 
     [Separator("Features (Auto: decided from the measured network)")]
     [Checkbox(
-        description: "Turns the plugin on. It acts only on servers running the Network Stabilizer server plugin."
+        description: "Turns the plugin on. It acts only on servers\nrunning the Network Stabilizer server plugin."
     )]
     public override bool Enabled
     {
@@ -51,7 +51,7 @@ public class Config : PluginConfig
     }
 
     [Dropdown(
-        description: "Delays every packet to the P99 of the measured delay, smoothing out the jitter at the cost of latency. Off by default: the game copes with jitter, and in tests the buffer only added lag."
+        description: "Delays every packet to the P99 of the measured delay,\nsmoothing out the jitter at the cost of latency.\nOff by default: the game copes with jitter,\nand in tests the buffer only added lag."
     )]
     public FeatureMode Jitter
     {
@@ -61,7 +61,7 @@ public class Config : PluginConfig
 
     [Dropdown(
         label: "Error correction",
-        description: "Sends Reed-Solomon parity packets, so lost packets can be rebuilt from the rest"
+        description: "Sends Reed-Solomon parity packets,\nso lost packets can be rebuilt from the rest"
     )]
     public FeatureMode Fec
     {
@@ -70,7 +70,7 @@ public class Config : PluginConfig
     }
 
     [Dropdown(
-        description: "Sends every packet more than once, used instead of error correction at very high loss"
+        description: "Sends every packet more than once,\nused instead of error correction at very high loss"
     )]
     public FeatureMode Duplicate
     {
@@ -80,7 +80,7 @@ public class Config : PluginConfig
 
     [Dropdown(
         label: "Reliable racing",
-        description: "Sends a copy of reliable packets up to 64 KB (block changes, actions, chat) along the error corrected stream, so a lost packet doesn't hold back the ones after it until it is resent. Needs a server plugin that supports it, older ones keep the reliable packets as they are."
+        description: "Sends a copy of reliable packets up to 64 KB\n(block changes, actions, chat) along the error corrected stream,\nso a lost packet doesn't hold back the ones after it\nuntil it is resent.\nNeeds a server plugin that supports it,\nolder ones keep the reliable packets as they are."
     )]
     public FeatureMode Reliable
     {
@@ -122,7 +122,7 @@ public class Config : PluginConfig
         100f,
         1f,
         SliderAttribute.SliderType.Integer,
-        description: "Packets arriving this much later than the P99 delay are dropped as lost",
+        description: "Packets arriving this much later than the P99 delay\nare dropped as lost",
         unit: "%"
     )]
     public int LateMarginPercent
@@ -165,7 +165,7 @@ public class Config : PluginConfig
         100f,
         5f,
         SliderAttribute.SliderType.Integer,
-        description: "Packets sent within this time share their parity. Longer: less overhead, more latency.",
+        description: "Packets sent within this time share their parity.\nLonger: less overhead, more latency.",
         unit: "ms"
     )]
     public int FecWindowMs
@@ -179,7 +179,7 @@ public class Config : PluginConfig
         200f,
         5f,
         SliderAttribute.SliderType.Integer,
-        description: "How long a missing packet holds back the later ones before the game gets them without it",
+        description: "How long a missing packet holds back the later ones\nbefore the game gets them without it",
         unit: "ms"
     )]
     public int MaxHoldMs
@@ -208,7 +208,7 @@ public class Config : PluginConfig
         100f,
         5f,
         SliderAttribute.SliderType.Float,
-        description: "Auto switches from error correction to duplicates above this packet loss",
+        description: "Auto switches from error correction to duplicates\nabove this packet loss",
         unit: "%"
     )]
     public float DuplicateLossPercent
@@ -222,7 +222,7 @@ public class Config : PluginConfig
         4f,
         1f,
         SliderAttribute.SliderType.Integer,
-        description: "Copies sent of each packet in duplicate mode, the original included"
+        description: "Copies sent of each packet in duplicate mode,\nthe original included"
     )]
     public int MaxCopies
     {
@@ -236,7 +236,7 @@ public class Config : PluginConfig
         200f,
         1f,
         SliderAttribute.SliderType.Float,
-        description: "Measurement to process noise ratio of the delay's Kalman filter. Higher: steadier, slower to follow changes."
+        description: "Measurement to process noise ratio of the delay's Kalman filter.\nHigher: steadier, slower to follow changes."
     )]
     public float KalmanRatio
     {
