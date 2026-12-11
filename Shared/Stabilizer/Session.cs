@@ -68,6 +68,9 @@ public class Session
     public readonly DelayEstimator Delay = new DelayEstimator();
     public readonly LossEstimator Loss = new LossEstimator();
     public readonly RateEstimator SendRate = new RateEstimator();
+    public readonly ProbeStats Probes = new ProbeStats();
+    private double nextProbe;
+    private uint probeSeq;
     public readonly Random Random;
 
     // We send stabilized packets to the peer
@@ -331,6 +334,20 @@ public class Session
                 RemoteResidual = r.UShort() / 65535.0;
                 RemoteBurst = r.Byte();
                 break;
+
+            case Wire.Probe:
+                // Probes read after a pause waited in the transport for an unknown time
+                if (length < Wire.ProbeLength || !engine.ReceiveTimingValid)
+                    return;
+                var isReliable = r.Byte() != 0;
+                var probeSeq = r.UInt();
+                var probeSent = r.UInt();
+                Probes.Add(
+                    isReliable,
+                    probeSeq,
+                    unchecked((int)(StabilizerEngine.WireTime(now) - probeSent))
+                );
+                break;
         }
     }
 
@@ -368,6 +385,14 @@ public class Session
 
         foreach (var sender in senders.Values)
             sender.Tick(now);
+
+        if (engine.ProbeIntervalMs > 0 && Active && now >= nextProbe)
+        {
+            nextProbe = now + engine.ProbeIntervalMs;
+            probeSeq++;
+            SendProbe(true, now);
+            SendProbe(false, now);
+        }
 
         foreach (var receiver in receivers.Values)
             receiver.Tick(now);
@@ -421,6 +446,18 @@ public class Session
         // Report what we receive while the peer sends us stabilized packets
         if (now - lastData < 5000)
             SendReport();
+    }
+
+    private void SendProbe(bool reliable, double now)
+    {
+        var probe = new byte[Wire.ProbeLength];
+        var w = new Writer(probe, 0);
+        w.Byte(Wire.Magic);
+        w.Byte(Wire.Probe);
+        w.Byte(reliable ? 1 : 0);
+        w.UInt(probeSeq);
+        w.UInt(StabilizerEngine.WireTime(now));
+        engine.Transport.Send(Peer, probe, probe.Length, reliable, Wire.ControlChannel);
     }
 
     private void SendReport()

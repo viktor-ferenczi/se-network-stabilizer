@@ -54,6 +54,30 @@ public class StabilizerEngine
     public long StaleReads;
     public double LongestReadPause;
 
+    // Diagnostics: sends a reliable and an unreliable probe this often when above 0
+    public double ProbeIntervalMs;
+
+    // Diagnostics: the game's own sends, counted from SendsSince
+    public readonly Dictionary<(bool Reliable, int Channel), SendCounter> Sends =
+        new Dictionary<(bool Reliable, int Channel), SendCounter>();
+    public double SendsSince = double.NaN;
+
+    private void CountSend(bool reliable, int channel, int length, double now)
+    {
+        if (double.IsNaN(SendsSince))
+            SendsSince = now;
+        if (!Sends.TryGetValue((reliable, channel), out var counter))
+            Sends[(reliable, channel)] = counter = new SendCounter();
+        counter.Packets++;
+        counter.Bytes += length;
+        counter.Largest = Math.Max(counter.Largest, length);
+        if (length > MaxPayload + Wire.Overhead)
+            counter.OverMtu++;
+    }
+
+    public string DescribeSends(double now) =>
+        SendCounter.Describe(Sends, Math.Max(1, (now - SendsSince) / 1000));
+
     // Client: the server the game is connected to, 0 if none
     public ulong ServerPeer;
 
@@ -93,6 +117,9 @@ public class StabilizerEngine
         double now
     )
     {
+        if (ProbeIntervalMs > 0)
+            CountSend(!unreliable, channel, length, now);
+
         if (
             !Enabled
             || !unreliable
@@ -201,7 +228,11 @@ public class StabilizerEngine
         if (pauseMs < FreezeMs)
             return;
         foreach (var session in sessions.Values)
+        {
             session.IgnoreLossUntil = now + 1000;
+            // The world load freeze is not the network
+            session.Probes.Reset();
+        }
     }
 
     public void Close(ulong peer)

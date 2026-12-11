@@ -42,6 +42,13 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
         Engine = new StabilizerEngine(isServer, this);
         if (Environment.GetEnvironmentVariable("NETWORK_STABILIZER_TRACE") == "1")
             Engine.Trace = line => Common.Logger?.Info($"Trace {line}");
+        if (
+            double.TryParse(
+                Environment.GetEnvironmentVariable("NETWORK_STABILIZER_PROBE_MS"),
+                out var probeMs
+            )
+        )
+            Engine.ProbeIntervalMs = probeMs;
     }
 
     public static double Now => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;

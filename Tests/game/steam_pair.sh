@@ -1,0 +1,77 @@
+#!/bin/bash
+# Reliable vs unreliable probes over Steam (SE-2653). The server runs here, the
+# Steam client on another host of the LAN (Steam can't join through netem in an
+# unprivileged namespace). Netem shapes only the UDP between the two hosts, on
+# this host's interface, both ways (ingress through ifb0), so it needs sudo.
+#
+#   Tests/game/steam_pair.sh [level|level|...]
+#
+# CLIENT (ssh target), CLIENT_IP, CLIENT_REPO (this repo's copy there), IFACE,
+# PORT (UDP, open in the firewall) and HOLD can be set in the environment.
+# FEATURES_OFF=1 turns off the client's jitter buffer, parity and copies.
+set -u
+cd "$(dirname "$0")/../.."
+CLIENT=${CLIENT:-semods@192.168.1.81}
+CLIENT_IP=${CLIENT_IP:-192.168.1.81}
+CLIENT_REPO=${CLIENT_REPO:-ws/tmp/se2653-steam/se-network-stabilizer}
+IFACE=${IFACE:-$(ip route get "$CLIENT_IP" | grep -o 'dev [^ ]*' | cut -d' ' -f2)}
+PORT=${PORT:-27050}
+HOLD=${HOLD:-120}
+LEVELS=${1:-"|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%|delay 40ms 10ms loss 60%"}
+SERVER_IP=$(ip route get "$CLIENT_IP" | grep -o 'src [^ ]*' | cut -d' ' -f2)
+DS_ROOT=~/.se-test/se2653-game-ds0
+
+shape() {
+    sudo tc qdisc del dev "$IFACE" root 2>/dev/null
+    sudo tc qdisc del dev "$IFACE" ingress 2>/dev/null
+    sudo tc qdisc del dev ifb0 root 2>/dev/null
+    [ -z "$1" ] && return
+    sudo modprobe ifb
+    sudo ip link add ifb0 type ifb 2>/dev/null
+    sudo ip link set ifb0 up
+    # Out: a fourth prio band with netem, only UDP to the client. The server
+    # query stays out: the game asks once before joining, doesn't ask again,
+    # and the join never starts when that one exchange is lost. Queries and
+    # their answers (A2S) start with FF FF FF FF, on the game port.
+    sudo tc qdisc add dev "$IFACE" root handle 1: prio bands 4 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+    sudo tc qdisc add dev "$IFACE" parent 1:4 handle 40: netem limit 100000 $1
+    sudo tc filter add dev "$IFACE" parent 1: protocol ip prio 1 u32 \
+        match ip protocol 17 0xff match u32 0xffffffff 0xffffffff at 28 flowid 1:2
+    sudo tc filter add dev "$IFACE" parent 1: protocol ip prio 2 u32 \
+        match ip dst "$CLIENT_IP"/32 match ip protocol 17 0xff flowid 1:4
+    # In: UDP from the client through ifb0
+    sudo tc qdisc add dev "$IFACE" handle ffff: ingress
+    sudo tc filter add dev "$IFACE" parent ffff: protocol ip prio 1 u32 \
+        match ip protocol 17 0xff match u32 0xffffffff 0xffffffff at 28 action ok
+    sudo tc filter add dev "$IFACE" parent ffff: protocol ip prio 2 u32 \
+        match ip src "$CLIENT_IP"/32 match ip protocol 17 0xff action mirred egress redirect dev ifb0
+    sudo tc qdisc add dev ifb0 root netem limit 100000 $1
+}
+trap 'shape ""; touch "$DS_ROOT/stop"' EXIT
+
+rsync -a --delete --exclude bin/ --exclude obj/ --exclude '*.user' --exclude .git/ ./ "$CLIENT:$CLIENT_REPO/"
+export SE2653_STEAM_MODE=1 SE2653_SERVER_PORT=$PORT SE2653_STEAM_PORT=$((PORT + 1))
+python3 Tests/game/game_rig.py serve > "$DS_ROOT.serve.log" 2>&1 &
+until grep -q "Serving on" "$DS_ROOT.serve.log"; do
+    grep -q "exited\|Missing\|Error" "$DS_ROOT.serve.log" && { cat "$DS_ROOT.serve.log"; exit 1; }
+    sleep 5
+done
+grep "Serving on" "$DS_ROOT.serve.log"
+
+IFS='|' read -ra levels <<< "$LEVELS"
+for level in "${levels[@]}"; do
+    echo "==== ${level:-no netem}"
+    shape "$level"
+    ssh -n "$CLIENT" "cd $CLIENT_REPO && SE2653_STEAM_MODE=1 SE2653_REMOTE_SERVER=$SERVER_IP:$PORT \
+        SE2653_FEATURES_OFF=${FEATURES_OFF:-0} \
+        SE2653_PULSAR_TEMPLATE=\$HOME/.config/Pulsar SE2653_MAGNETAR_SEED=\$HOME/.se-test/se2653-seed/magnetar \
+        python3 Tests/game/game_rig.py run --cases reliable --hold $HOLD --probe-levels '$level'" 2>&1 |
+        grep -E "PASS|FAIL|joined in|down:|ping_ms|^reliable" | grep -v "^ *up: *$"
+    shape ""
+    sleep 20 # the server closes the link and logs its probes
+done
+
+touch "$DS_ROOT/stop"
+wait
+echo "==== Server side (client to server), one line per level"
+grep -h "Probes from " "$DS_ROOT/data/SpaceEngineersDedicated.log" | sed 's/.*NetworkStabilizer: //'

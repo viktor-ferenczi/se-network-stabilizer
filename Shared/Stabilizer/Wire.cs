@@ -9,6 +9,7 @@ namespace Shared.Stabilizer;
 // Data     [Magic][3][seq:4][sendMs:4][copies][payload]
 // Parity   [Magic][4][firstSeq:4][n][m][j][shard]
 // Report   [Magic][5][loss:2][p99Ms:2][residual:2][burst]
+// Probe    [Magic][6][reliable][seq:4][sendMs:4], diagnostics, see ProbeStats
 //
 // A FEC shard is [sendMs:4][length:2][payload][zero padding] of a data packet,
 // so a rebuilt packet gets back its send time and length too. Copies is the
@@ -25,11 +26,13 @@ public static class Wire
     public const byte Data = 3;
     public const byte Parity = 4;
     public const byte Report = 5;
+    public const byte Probe = 6;
 
     public const int DataHeader = 11;
     public const int ParityHeader = 9;
     public const int ShardHeader = 6;
     public const int ReportLength = 9;
+    public const int ProbeLength = 11;
     public const int HelloLength = 7 + StabilizerSettings.SerializedLength;
     public const int HelloAckLength = 7;
 

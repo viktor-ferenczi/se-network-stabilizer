@@ -58,6 +58,22 @@ HUB = os.environ.get("SE2653_HUB")
 REMOTE_REPO = env_path("SE2653_REMOTE", HOME / "ws/se/se1/plugins/remote")
 WORLD_ZIP = REMOTE_REPO / "Worlds/RemoteAPITestEarthPlanet.zip"
 TC = "/usr/sbin/tc"
+# Steam mode: the client joins over Steam with +connect, so it needs a Steam
+# client logged in on this user. Netem would cut the server off Steam, so the
+# server runs on another host that shapes the traffic between the two (`serve`
+# there, SE2653_REMOTE_SERVER=<ip>:<port> here); see README.md.
+STEAM_MODE = os.environ.get("SE2653_STEAM_MODE") == "1"
+REMOTE_SERVER = os.environ.get("SE2653_REMOTE_SERVER")
+HOST_IP = (
+    os.environ.get("SE2653_HOST_IP")
+    or (
+        # Nothing inside the namespace, where it isn't needed
+        subprocess.run(
+            ["hostname", "-I"], capture_output=True, text=True
+        ).stdout.split()
+        or ["127.0.0.1"]
+    )[0]
+)
 
 CLIENT_PLUGIN = "40EC3B84-73DE-4E74-A7B4-A186C816B361"
 SERVER_PLUGIN = "9A893501-D60B-43D0-9B2E-725EFA470E16"
@@ -116,8 +132,9 @@ class Slot:
     def __init__(self, n: int):
         self.n = n
         self.remote_port = 25000 + 10 * n
-        self.server_port = 28000 + 10 * n
-        self.steam_port = 29000 + 10 * n
+        # A firewall may open only some ports for the server
+        self.server_port = int(os.environ.get("SE2653_SERVER_PORT", 28000 + 10 * n))
+        self.steam_port = int(os.environ.get("SE2653_STEAM_PORT", 29000 + 10 * n))
         self.client_id = 76561199500010000 + 10 * n
 
 
@@ -215,17 +232,7 @@ def magnetar_seed() -> Path:
     return max(found)[1]
 
 
-def setup() -> None:
-    for path in (
-        PULSAR_TEMPLATE / "Interim.bin",
-        MAGNETAR / "MagnetarInterim.bin",
-        BIN64,
-        DS64,
-        WORLD_ZIP,
-    ):
-        if not path.exists():
-            sys.exit(f"Missing {path}")
-
+def setup_client() -> None:
     # Pulsar folder of our own, the way new-pulsar-instance.sh makes one:
     # launchers copied, NuGet and Libraries linked, Interim/ copied
     if not (PULSAR_DIR / "Interim.bin").exists():
@@ -242,12 +249,39 @@ def setup() -> None:
             symlinks=True,
             ignore=shutil.ignore_patterns("Preloader", "*.log"),
         )
+    if STEAM_MODE:
+        # The template's dev folders may be stale: core plugins from the hub
+        tree = ET.parse(PULSAR_DATA / "Sources/sources.xml")
+        local = tree.getroot().find("LocalPluginSources")
+        if local is not None:
+            for plugin in list(local):
+                local.remove(plugin)
+        tree.write(
+            PULSAR_DATA / "Sources/sources.xml", encoding="utf-8", xml_declaration=True
+        )
+        register_source(
+            PULSAR_DATA / "Sources/sources.xml", "remote", REMOTE_REPO, "Remote.xml"
+        )
     register_source(
         PULSAR_DATA / "Sources/sources.xml",
         "se-network-stabilizer",
         REPO,
         "NetworkStabilizerClient.xml",
     )
+
+
+def setup(client: bool = True) -> None:
+    for path in (
+        *((PULSAR_TEMPLATE / "Interim.bin", BIN64) if client else ()),
+        MAGNETAR / "MagnetarInterim.bin",
+        DS64,
+        WORLD_ZIP,
+    ):
+        if not path.exists():
+            sys.exit(f"Missing {path}")
+
+    if client:
+        setup_client()
 
     # Magnetar config folder: a hub snapshot with only our dev folders
     if not (DS_CONFIG / "Sources/Hubs").exists():
@@ -362,7 +396,7 @@ class Server:
         # The rest comes from the world's own settings
         settings = {
             "LoadWorld": world,
-            "IP": "127.0.0.1",
+            "IP": "0.0.0.0" if STEAM_MODE else "127.0.0.1",
             "SteamPort": self.slot.steam_port,
             "ServerPort": self.slot.server_port,
             "Administrators": "",
@@ -389,7 +423,9 @@ class Server:
         (DS_CONFIG / "Profiles").mkdir(exist_ok=True)
         (DS_CONFIG / "Profiles/Current.xml").write_text(
             plugin_profile(
-                [], ("direct-transport",), SERVER_PLUGIN if with_plugin else None
+                [],
+                () if STEAM_MODE else ("direct-transport",),
+                SERVER_PLUGIN if with_plugin else None,
             ),
             encoding="utf-8",
         )
@@ -411,14 +447,13 @@ class Server:
             "-path",
             str(DS_DATA),
         ]
+        env = {**os.environ, "MAGNETAR_GITHUB_CACHE": str(DS_CACHE)}
+        if not STEAM_MODE:
+            env["SE_DIRECT_TRANSPORT"] = "1"
         self.process = subprocess.Popen(
             run_test("4", argv),
             cwd=MAGNETAR,
-            env={
-                **os.environ,
-                "SE_DIRECT_TRANSPORT": "1",
-                "MAGNETAR_GITHUB_CACHE": str(DS_CACHE),
-            },
+            env=env,
             stdout=out,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -491,12 +526,24 @@ class Client:
         self.process: subprocess.Popen | None = None
 
     def prepare(self, with_plugin: bool) -> None:
-        folders = [("remote", True), ("direct-transport", True)]
+        folders = [("remote", True)]
+        if not STEAM_MODE:
+            folders.append(("direct-transport", True))
         (PULSAR_DATA / "Profiles/Current.xml").write_text(
             plugin_profile(folders, (), CLIENT_PLUGIN if with_plugin else None),
             encoding="utf-8",
         )
         APPDATA.mkdir(parents=True, exist_ok=True)
+        # The link with probes but no jitter buffer, parity or copies, to see the
+        # transport's reliable delivery without the plugin's extra traffic
+        config = APPDATA / "Storage/NetworkStabilizer.cfg"
+        config.unlink(missing_ok=True)
+        if os.environ.get("SE2653_FEATURES_OFF") == "1":
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n<Config>'
+                "<Jitter>Off</Jitter><Fec>Off</Fec><Duplicate>Off</Duplicate></Config>\n"
+            )
         (APPDATA / "Remote.cfg").write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             '<PluginConfig xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
@@ -526,7 +573,6 @@ class Client:
             "-noSplash",
             "-noPrompt",
             "-noUpdate",
-            "-lazySteam",
             "-multiInstance",
             "-stableLogs",
             "-sources",
@@ -534,7 +580,6 @@ class Client:
             str(BIN64),
             "-appdata",
             str(APPDATA),
-            "--no-steam",
             "--headless",
             "--no-render",
             "--no-audio",
@@ -542,13 +587,20 @@ class Client:
             "minimal",
             "--resolution",
             "640x480",
-            "--client-id",
-            str(self.slot.client_id),
-            "--client-name",
-            CLIENT_NAME,
-            "--connect",
-            f"127.0.0.1:{self.slot.server_port}",
         ]
+        if STEAM_MODE:
+            argv += ["+connect", REMOTE_SERVER or f"{HOST_IP}:{self.slot.server_port}"]
+        else:
+            argv[1:1] = ["-lazySteam"]
+            argv += [
+                "--no-steam",
+                "--client-id",
+                str(self.slot.client_id),
+                "--client-name",
+                CLIENT_NAME,
+                "--connect",
+                f"127.0.0.1:{self.slot.server_port}",
+            ]
         self.process = subprocess.Popen(
             run_test("3.7", argv),
             cwd=PULSAR_DIR,
@@ -704,6 +756,7 @@ class Report:
     def __init__(self):
         self.rows: list[tuple[str, str, bool, str]] = []
         self.metrics: dict[str, dict] = {}
+        self.probes: list[tuple[str, str, str]] = []
 
     def check(self, case: str, name: str, ok: bool, evidence: str = "") -> bool:
         self.rows.append((case, name, bool(ok), evidence))
@@ -755,6 +808,8 @@ class Rig:
         self.launches = 0
 
     def shape(self, spec: str | None) -> None:
+        if REMOTE_SERVER:
+            return  # the server's host shapes the traffic
         if self.args.no_netns:
             if spec:
                 raise RuntimeError("netem needs the network namespace")
@@ -821,6 +876,8 @@ class Rig:
         log(f"netem on ({self.args.shape}): {spec}")
 
     def ensure_server(self, with_plugin: bool) -> None:
+        if REMOTE_SERVER:
+            return
         if (
             self.server_plugin == with_plugin
             and self.server.process
@@ -1105,12 +1162,54 @@ class Rig:
             " | ".join(found[:3]),
         )
 
+    # Case 5, diagnostics: how much later the transport delivers reliable packets
+    # than unreliable ones, per netem level. Needs NETWORK_STABILIZER_PROBE_MS.
+    def reliable(self) -> None:
+        self.ensure_server(True)
+        for level in self.args.probe_levels.split("|"):
+            case = f"reliable {level or 'no netem'}"
+            self.shape(level or None)
+            mark = self.server.mark()
+            label = f"reliable-{len(self.report.probes)}"
+            # The join (world download) is reliable traffic too, under the same netem
+            started = time.monotonic()
+            try:
+                self.launch_client(True, timeout=600)
+            except (TimeoutError, RuntimeError) as e:
+                self.report.check(case, "client joins", False, str(e))
+                self.stop_client(label)
+                self.report.probes.append((level or "no netem", f"no join: {e}", ""))
+                self.shape(None)
+                continue
+            joined = time.monotonic() - started
+            samples: list = []
+            self.held(case, self.args.hold, samples)
+            self.save_samples(label, samples)
+            client = self.stop_client(label)
+            deadline = time.monotonic() + (0 if REMOTE_SERVER else 30)
+            while "Probes from " not in self.server.text(mark):
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(2)
+            server = self.server.text(mark)
+            down = probe_line(client, "Probes from the server: ")
+            up = probe_line(server, "Probes from ")
+            # A remote server logs its end (up) in its own log
+            self.report.check(
+                case, "probe results", bool(down and (up or REMOTE_SERVER))
+            )
+            self.report.probes.append(
+                (f"{level or 'no netem'}, joined in {joined:.0f} s", down, up)
+            )
+            self.shape(None)
+
     def run(self) -> int:
         cases = {
             "both": self.both,
             "client_only": self.client_only,
             "server_only": self.server_only,
             "baseline": self.baseline,
+            "reliable": self.reliable,
         }
         try:
             for name in self.args.cases.split(","):
@@ -1149,16 +1248,33 @@ class Rig:
                 print(
                     f"{label:12} " + " ".join(f"{str(values.get(k)):>14}" for k in keys)
                 )
+        if self.report.probes:
+            print(
+                "\nReliable vs unreliable probes, delay over the fastest unreliable one:"
+            )
+            for level, down, up in self.report.probes:
+                print(f"{level}\n  down: {down}\n  up:   {up}")
         failed = self.report.failures()
         print(
             f"\n{len(self.report.rows) - failed} passed, {failed} failed. Logs: {self.out}"
         )
         (self.out / "summary.json").write_text(
             json.dumps(
-                {"rows": self.report.rows, "metrics": self.report.metrics}, indent=1
+                {
+                    "rows": self.report.rows,
+                    "metrics": self.report.metrics,
+                    "probes": self.report.probes,
+                },
+                indent=1,
             )
         )
         return failed
+
+
+def probe_line(text: str, needle: str) -> str:
+    """The probe summary of the last link closed in the log"""
+    lines = [line for line in text.splitlines() if needle in line]
+    return lines[-1].split(needle, 1)[1].strip()[:400] if lines else ""
 
 
 def grep(text: str, needle: str, limit: int = 2) -> str:
@@ -1166,11 +1282,41 @@ def grep(text: str, needle: str, limit: int = 2) -> str:
     return " | ".join(line[-220:] for line in lines[:limit])
 
 
+def serve() -> int:
+    """Runs only the server, with the plugin, for a client on another host,
+    until DS_ROOT/stop appears. Its log keeps the probe results of every link."""
+    if "reliable" in os.environ.get("SE2653_SERVE_CASES", "reliable"):
+        os.environ.setdefault("NETWORK_STABILIZER_PROBE_MS", "100")
+    setup(client=False)
+    slot = Slot(claim_slot())
+    stop_file = DS_ROOT / "stop"
+    stop_file.unlink(missing_ok=True)
+    server = Server(slot)
+    try:
+        server.prepare(True)
+        server.start()
+        log(f"Serving on {HOST_IP}:{slot.server_port}, touch {stop_file} to stop")
+        while not stop_file.exists():
+            if server.process.poll() is not None:
+                log("The server exited")
+                return 1
+            time.sleep(2)
+    finally:
+        server.stop()
+        release_slot(slot.n)
+        out = RESULTS / time.strftime("%Y%m%dT%H%M%SZ-serve", time.gmtime())
+        out.mkdir(parents=True, exist_ok=True)
+        if Server.log_file.exists():
+            shutil.copy2(Server.log_file, out / "ds.log")
+        log(f"Server log: {out / 'ds.log'}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("command", choices=("run", "setup", "stop"))
+    parser.add_argument("command", choices=("run", "setup", "stop", "serve"))
     parser.add_argument("--cases", default="both,server_only,baseline,client_only")
     parser.add_argument("--netem", default=NETEM)
     parser.add_argument(
@@ -1191,7 +1337,14 @@ def main() -> int:
         help="run on the host's network, without netem (baseline case only); "
         "lets the loaders download a hub plugin from GitHub",
     )
+    parser.add_argument(
+        "--probe-levels",
+        default="|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%|delay 40ms 10ms loss 60%",
+        help="netem settings of the reliable case, separated by |, empty for none",
+    )
     args = parser.parse_args()
+    if "reliable" in args.cases.split(","):
+        os.environ.setdefault("NETWORK_STABILIZER_PROBE_MS", "100")
 
     if args.command == "stop":
         stop_group(CLIENT_PID, str(APPDATA), signal.SIGINT, 60)
@@ -1200,9 +1353,11 @@ def main() -> int:
     if args.command == "setup":
         setup()
         return 0
+    if args.command == "serve":
+        return serve()
 
     # The run lives in a private user and network namespace: netem on its loopback
-    if args.no_netns:
+    if args.no_netns or STEAM_MODE:
         setup()
     elif os.environ.get("SE2653_NETNS") != "1":
         setup()
@@ -1211,7 +1366,7 @@ def main() -> int:
             ["unshare", "-rn", sys.executable, *sys.argv],
             {**os.environ, "SE2653_NETNS": "1"},
         )
-    if not args.no_netns:
+    if not (args.no_netns or STEAM_MODE):
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     slot = Slot(claim_slot())
     log(
