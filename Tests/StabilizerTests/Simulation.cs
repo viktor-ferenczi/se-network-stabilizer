@@ -133,7 +133,43 @@ public class Endpoint : IStabilizerTransport
             Sim.At(Sim.Now + Out.Delay(r, Sim.Now), () => Peer.WireReceive(data, length));
     }
 
+    // The game stops reading the network (for example while loading the world)
+    // between these times, then reads everything that piled up
+    public double StallFrom = double.MaxValue;
+    public double StallTo;
+    private readonly List<(byte[] Data, int Length)> backlog = new();
+
+    public void StartStall(double from, double to)
+    {
+        StallFrom = from;
+        StallTo = to;
+        Sim.At(
+            to,
+            () =>
+            {
+                if (Engine != null)
+                    Engine.ReceiveTimingValid = false;
+                foreach (var (data, length) in backlog)
+                    Process(data, length);
+                backlog.Clear();
+                if (Engine != null)
+                    Engine.ReceiveTimingValid = true;
+            }
+        );
+    }
+
     private void WireReceive(byte[] data, int length)
+    {
+        if (Sim.Now >= StallFrom && Sim.Now < StallTo)
+        {
+            backlog.Add((data, length));
+            return;
+        }
+
+        Process(data, length);
+    }
+
+    private void Process(byte[] data, int length)
     {
         if (data[0] == Wire.Magic)
         {

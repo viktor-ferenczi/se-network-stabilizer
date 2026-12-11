@@ -102,7 +102,8 @@ internal class StreamReceiver
 
             // Late packets belong to the delay distribution too, leaving them out
             // would hide the tail the jitter buffer has to cover
-            session.Delay.Add(now - sendLocal, now);
+            if (session.ReceiveTimingValid)
+                session.Delay.Add(now - sendLocal, now);
 
             if (!session.ReorderOn)
             {
@@ -128,7 +129,8 @@ internal class StreamReceiver
             return;
         }
 
-        session.Delay.Add(now - sendLocal, now);
+        if (session.ReceiveTimingValid)
+            session.Delay.Add(now - sendLocal, now);
         Store(slot, seq, sendMs, sendLocal, now, buffer, offset, length, false);
         slot.Copies = copies;
         slot.Arrivals = 1;

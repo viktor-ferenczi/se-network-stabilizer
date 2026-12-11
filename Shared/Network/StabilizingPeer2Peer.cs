@@ -24,6 +24,14 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
     private readonly Dictionary<int, Queue<Packet>> ready = new Dictionary<int, Queue<Packet>>();
     private readonly object sync = new object();
 
+    // Channels the game reads, read on every network tick even while the game
+    // doesn't (for example while it loads the world), so that the arrival times
+    // stay accurate
+    private readonly HashSet<int> polled = new HashSet<int> { 0, Wire.ControlChannel };
+    private readonly List<int> polledCopy = new List<int>();
+    private const double ReadPauseMs = 100;
+    private readonly Dictionary<int, double> lastRead = new Dictionary<int, double>();
+
     public readonly IMyPeer2Peer Inner;
     public readonly StabilizerEngine Engine;
 
@@ -82,12 +90,23 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
         );
     }
 
-    // Reads from the real transport until a packet is ready for the game
-    private Queue<Packet> Pump(int channel)
+    // Reads from the real transport until a packet is ready for the game, or until
+    // the transport is empty
+    private Queue<Packet> Pump(int channel, bool all = false)
     {
+        polled.Add(channel);
+        var now = Now;
+
+        // Packets read after a pause waited in the transport's queue for an unknown
+        // time: their delay says nothing about the network
+        Engine.ReceiveTimingValid =
+            lastRead.TryGetValue(channel, out var last) && now - last < ReadPauseMs;
+        lastRead[channel] = now;
+
         ready.TryGetValue(channel, out var queue);
         while (
-            (queue == null || queue.Count == 0) && Inner.IsPacketAvailable(out var size, channel)
+            (all || queue == null || queue.Count == 0)
+            && Inner.IsPacketAvailable(out var size, channel)
         )
         {
             var buffer = new byte[Math.Max(size, 1)];
@@ -95,7 +114,7 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
             if (!Inner.ReadPacket(buffer, ref length, out var peer, channel))
                 break;
 
-            var now = Now;
+            now = Now;
             if (length >= 2 && buffer[0] == Wire.Magic)
             {
                 Engine.OnPacket(peer, buffer, (int)length, channel, now);
@@ -109,6 +128,7 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
             ready.TryGetValue(channel, out queue);
         }
 
+        Engine.ReceiveTimingValid = true;
         return queue;
     }
 
@@ -174,6 +194,12 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
         lock (sync)
         {
             Engine.MaxPayload = Inner.MTUSize - Wire.Overhead;
+
+            polledCopy.Clear();
+            polledCopy.AddRange(polled);
+            foreach (var channel in polledCopy)
+                Pump(channel, true);
+
             Engine.Tick(Now);
         }
     }

@@ -42,6 +42,10 @@ public class StabilizerEngine
     // Server sessions without any packet for this long are dropped
     public double IdleTimeoutMs = 60_000;
 
+    // False while the caller hands over packets that waited in the transport for
+    // an unknown time, they are left out of the delay measurement
+    public bool ReceiveTimingValid = true;
+
     // Client: the server the game is connected to, 0 if none
     public ulong ServerPeer;
 

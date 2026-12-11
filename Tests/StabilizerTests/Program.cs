@@ -211,7 +211,8 @@ Result Run(
     bool serverPlugin,
     StabilizerSettings settings = null,
     double seconds = 60,
-    int seed = 1
+    int seed = 1,
+    Action<Endpoint, Endpoint> setup = null
 )
 {
     var sim = new Simulation(seed);
@@ -227,6 +228,7 @@ Result Run(
         };
     if (serverPlugin)
         server.Engine = new StabilizerEngine(true, server);
+    setup?.Invoke(client, server);
 
     // Game traffic: the client sends its state at 60 Hz, the server sends three
     // state packets per tick and a reliable event twice a second
@@ -432,6 +434,24 @@ void TestScenarios()
     Check(
         oldClient.Server.WrappedSent == 0 && oldClient.Down.Delivered == 1,
         "a client without the plugin gets only plain game packets"
+    );
+
+    // The client stops reading for 3 seconds (the game loads the world): the
+    // packets that waited must not count as network delay or loss
+    var stall = Run(
+        new LinkModel { BaseMs = 20, JitterMs = 2 },
+        new LinkModel { BaseMs = 20, JitterMs = 2 },
+        true,
+        true,
+        seconds: 12,
+        setup: (c, _) => c.StartStall(5_000, 8_000)
+    );
+    var stalled = stall.Client.Engine.GetSession(100);
+    var stallServer = stall.Server.Engine.GetSession(1);
+    Check(
+        stalled.Delay.P99 < 30 && stalled.Loss.Loss < 0.01 && stallServer.Stats.CopiesSent == 0,
+        $"a pause in reading is not measured as delay or loss (p99 {stalled.Delay.P99:F1} ms, "
+            + $"loss {stalled.Loss.Loss * 100:F1}%, copies {stallServer.Stats.CopiesSent})"
     );
 
     // The profile of the last connection is applied before the first measurement

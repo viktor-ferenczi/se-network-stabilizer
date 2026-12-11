@@ -229,6 +229,8 @@ public class Session
         return firstReceive + (int)(sendMs - firstSendMs);
     }
 
+    internal bool ReceiveTimingValid => engine.ReceiveTimingValid;
+
     internal void SendUnreliable(byte[] data, int length, int channel) =>
         engine.Transport.Send(Peer, data, length, false, channel);
 

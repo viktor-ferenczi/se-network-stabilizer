@@ -136,7 +136,7 @@ public class DelayEstimator
 // packets move the estimate less.
 public class LossEstimator
 {
-    private const double ProcessNoise = 0.02 * 0.02;
+    private const double ProcessNoise = 0.005 * 0.005;
     private readonly Kalman filter = new Kalman();
 
     public double Loss => filter.HasValue ? Math.Min(1, Math.Max(0, filter.Value)) : 0;
