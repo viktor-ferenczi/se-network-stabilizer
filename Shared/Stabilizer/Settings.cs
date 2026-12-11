@@ -26,8 +26,8 @@ public class StabilizerSettings
     // Sends each packet more than once at very high loss
     public FeatureMode Duplicate = FeatureMode.Auto;
 
-    // Races reliable packets: a copy of each small one goes over the unreliable
-    // stream too. Auto sends the copies while error correction would be on.
+    // Races reliable packets: a copy of each one up to 64 KB goes over the
+    // unreliable stream too. Auto sends the copies while error correction would be on.
     public FeatureMode Reliable = FeatureMode.Auto;
 
     // Auto turns the jitter buffer on above this P99 delay variation

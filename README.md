@@ -133,6 +133,12 @@ delay estimates over time.
 sockets shaped by the kernel's netem. It needs no root: it creates a private
 user and network namespace and shapes its loopback interface.
 
+Two environment variables help diagnose a link, on the client and the server
+alike: `NETWORK_STABILIZER_TRACE=1` logs the loss and delay estimates of each
+link's first minute, and `NETWORK_STABILIZER_PROBE_MS=100` sends a reliable
+and an unreliable probe every 100 ms and logs how much later the reliable ones
+arrive.
+
 `Tests/game/game_rig.py run` starts a dedicated server and a headless client
 with Direct Transport inside such a namespace, with netem on the game's UDP
 traffic, and checks the handshake, the statistics, the profile and the cases

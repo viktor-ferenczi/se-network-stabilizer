@@ -91,7 +91,7 @@ run twice, for a second sample.
 ```bash
 python3 Tests/game/game_rig.py run --cases matrix \
     --matrix-levels "|delay 40ms 10ms loss 5%|delay 40ms 10ms loss 20%" \
-    --matrix-variants "off|on|on Jitter=Off MaxHoldMs=50"
+    --matrix-variants "off|on|on Jitter=Auto MaxHoldMs=50"
 ```
 
 The game's ping is the round trip of its state packets, so it shows the input

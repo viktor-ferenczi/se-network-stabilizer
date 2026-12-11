@@ -84,9 +84,10 @@ public class Session
     private uint probeSeq;
     private readonly Dictionary<int, uint> reliableSeq = new Dictionary<int, uint>();
 
-    // Recent reliable packets, for the peer to ask for again. Small ones go again
-    // as a copy on the unreliable stream. A large one goes again through the
-    // transport, which never loses one by itself, so only once it is long overdue.
+    // Recent reliable packets, for the peer to ask for again. Their copies go
+    // again on the unreliable stream, in fragments at most every 250 ms. A packet
+    // too large to race goes again through the transport, which never loses one
+    // by itself, so only once it is long overdue.
     private const int KeptPackets = 8192;
     private const int KeptBytes = 16 << 20;
     private const double TransportResendMs = 5000;
@@ -140,7 +141,7 @@ public class Session
     // game packet is numbered and wrapped, see ReliableReceiver
     public bool ReliableWrap { get; internal set; }
 
-    // Small reliable packets go out as an unreliable copy too
+    // Reliable packets up to 64 KB go out as an unreliable copy too
     public bool RacingOn { get; private set; }
     public double PlayoutDelay { get; private set; }
     public double LateLimit { get; private set; }

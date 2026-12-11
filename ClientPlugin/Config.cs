@@ -80,7 +80,7 @@ public class Config : PluginConfig
 
     [Dropdown(
         label: "Reliable racing",
-        description: "Sends a copy of small reliable packets (block changes, actions, chat) along the error corrected stream, so a lost packet doesn't hold back the ones after it until it is resent. Needs a server plugin that supports it, older ones keep the reliable packets as they are."
+        description: "Sends a copy of reliable packets up to 64 KB (block changes, actions, chat) along the error corrected stream, so a lost packet doesn't hold back the ones after it until it is resent. Needs a server plugin that supports it, older ones keep the reliable packets as they are."
     )]
     public FeatureMode Reliable
     {

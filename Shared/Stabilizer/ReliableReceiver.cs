@@ -7,9 +7,9 @@ namespace Shared.Stabilizer;
 // Reliable game packets of one channel while the link races them. The sender
 // numbers each one and sends it through the transport, which delivers it for
 // sure and in order, but holds back every later packet while it resends a lost
-// one. Small packets also go out as a copy on the unreliable stream, with its
-// parity. This hands each packet to the game once, in order, from whichever of
-// the two copies arrives first. A copy lost even so would hold back every later
+// one. Packets up to 64 KB also go out as a copy on the unreliable stream, with
+// its parity, the larger ones in fragments. This hands each packet to the game
+// once, in order, from whichever of the two copies arrives first. A copy lost even so would hold back every later
 // packet until the transport resends it, which takes seconds on a bad link, so
 // a gap that outlives the parity window gets its copies asked for again.
 internal class ReliableReceiver
