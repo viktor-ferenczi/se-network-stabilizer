@@ -76,14 +76,14 @@ no loss, and no server plugin until the server answers.
 
 ## Configuration
 
-Client: open the plugin's settings in Pulsar. The first section, "Hosting a
+Client: open the plugin's settings in Pulsar. The last section, "Hosting a
 game for friends", applies only while you host a multiplayer game: it turns
 stabilizing the friends who join on or off and limits what they may ask for,
 like the server's config file below. It has no effect when you join a
 dedicated server or a friend's game.
 
-The rest applies when you join. Every feature has an Auto, On and Off setting;
-Auto decides from the measured network.
+The other sections apply when you join. Every feature has an Auto, On and Off
+setting; Auto decides from the measured network.
 
 | Option | Default | Meaning |
 |---|---|---|

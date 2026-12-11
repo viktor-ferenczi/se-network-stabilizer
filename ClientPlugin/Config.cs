@@ -41,101 +41,6 @@ public class Config : PluginConfig
 
     public readonly string Title = "Network Stabilizer";
 
-    [Separator("Hosting a game for friends (not for dedicated servers)")]
-    [Checkbox(
-        label: "Stabilize joining friends",
-        description: "When you host a multiplayer game, stabilizes the links\nof the friends who join it with this plugin.\nThe settings of this section apply only to your own game,\nnever when you join a dedicated server or a friend's game."
-    )]
-    public bool Host
-    {
-        get => host;
-        set => SetValue(ref host, value);
-    }
-
-    [Checkbox(
-        label: "Allow jitter buffer",
-        description: "Lets the friends who join your game use the jitter buffer"
-    )]
-    public bool HostAllowJitter
-    {
-        get => hostAllowJitter;
-        set => SetValue(ref hostAllowJitter, value);
-    }
-
-    [Checkbox(
-        label: "Allow error correction",
-        description: "Lets the friends who join your game use error correction"
-    )]
-    public bool HostAllowFec
-    {
-        get => hostAllowFec;
-        set => SetValue(ref hostAllowFec, value);
-    }
-
-    [Checkbox(
-        label: "Allow duplicates",
-        description: "Lets the friends who join your game use duplicates"
-    )]
-    public bool HostAllowDuplicate
-    {
-        get => hostAllowDuplicate;
-        set => SetValue(ref hostAllowDuplicate, value);
-    }
-
-    [Checkbox(
-        label: "Allow reliable racing",
-        description: "Lets the friends who join your game use reliable racing"
-    )]
-    public bool HostAllowReliable
-    {
-        get => hostAllowReliable;
-        set => SetValue(ref hostAllowReliable, value);
-    }
-
-    [Slider(
-        0f,
-        1000f,
-        10f,
-        SliderAttribute.SliderType.Integer,
-        label: "Max jitter delay",
-        description: "Upper limit of the jitter buffer delay\nthe friends who join your game may ask for",
-        unit: "ms"
-    )]
-    public int HostMaxDelayMs
-    {
-        get => hostMaxDelayMs;
-        set => SetValue(ref hostMaxDelayMs, value);
-    }
-
-    [Slider(
-        10f,
-        200f,
-        10f,
-        SliderAttribute.SliderType.Integer,
-        label: "Max parity",
-        description: "Upper limit of the parity sent to each friend,\nrelative to the game traffic",
-        unit: "%"
-    )]
-    public int HostMaxFecOverheadPercent
-    {
-        get => hostMaxFecOverheadPercent;
-        set => SetValue(ref hostMaxFecOverheadPercent, value);
-    }
-
-    [Slider(
-        2f,
-        4f,
-        1f,
-        SliderAttribute.SliderType.Integer,
-        label: "Max copies",
-        description: "Upper limit of the copies sent of each packet\nin duplicate mode, the original included"
-    )]
-    public int HostMaxCopies
-    {
-        get => hostMaxCopies;
-        set => SetValue(ref hostMaxCopies, value);
-    }
-
     [Separator("Joining a game (Auto: decided from the measured network)")]
     [Checkbox(
         description: "Stabilizes your link when you join a dedicated server\nor a friend's game that runs the Network Stabilizer.\nOn others it does nothing."
@@ -354,6 +259,101 @@ public class Config : PluginConfig
     {
         get => logStatistics;
         set => SetValue(ref logStatistics, value);
+    }
+
+    [Separator("Hosting a game for friends (not for dedicated servers)")]
+    [Checkbox(
+        label: "Stabilize joining friends",
+        description: "When you host a multiplayer game, stabilizes the links\nof the friends who join it with this plugin.\nThe settings of this section apply only to your own game,\nnever when you join a dedicated server or a friend's game."
+    )]
+    public bool Host
+    {
+        get => host;
+        set => SetValue(ref host, value);
+    }
+
+    [Checkbox(
+        label: "Allow jitter buffer",
+        description: "Lets the friends who join your game use the jitter buffer"
+    )]
+    public bool HostAllowJitter
+    {
+        get => hostAllowJitter;
+        set => SetValue(ref hostAllowJitter, value);
+    }
+
+    [Checkbox(
+        label: "Allow error correction",
+        description: "Lets the friends who join your game use error correction"
+    )]
+    public bool HostAllowFec
+    {
+        get => hostAllowFec;
+        set => SetValue(ref hostAllowFec, value);
+    }
+
+    [Checkbox(
+        label: "Allow duplicates",
+        description: "Lets the friends who join your game use duplicates"
+    )]
+    public bool HostAllowDuplicate
+    {
+        get => hostAllowDuplicate;
+        set => SetValue(ref hostAllowDuplicate, value);
+    }
+
+    [Checkbox(
+        label: "Allow reliable racing",
+        description: "Lets the friends who join your game use reliable racing"
+    )]
+    public bool HostAllowReliable
+    {
+        get => hostAllowReliable;
+        set => SetValue(ref hostAllowReliable, value);
+    }
+
+    [Slider(
+        0f,
+        1000f,
+        10f,
+        SliderAttribute.SliderType.Integer,
+        label: "Max jitter delay",
+        description: "Upper limit of the jitter buffer delay\nthe friends who join your game may ask for",
+        unit: "ms"
+    )]
+    public int HostMaxDelayMs
+    {
+        get => hostMaxDelayMs;
+        set => SetValue(ref hostMaxDelayMs, value);
+    }
+
+    [Slider(
+        10f,
+        200f,
+        10f,
+        SliderAttribute.SliderType.Integer,
+        label: "Max parity",
+        description: "Upper limit of the parity sent to each friend,\nrelative to the game traffic",
+        unit: "%"
+    )]
+    public int HostMaxFecOverheadPercent
+    {
+        get => hostMaxFecOverheadPercent;
+        set => SetValue(ref hostMaxFecOverheadPercent, value);
+    }
+
+    [Slider(
+        2f,
+        4f,
+        1f,
+        SliderAttribute.SliderType.Integer,
+        label: "Max copies",
+        description: "Upper limit of the copies sent of each packet\nin duplicate mode, the original included"
+    )]
+    public int HostMaxCopies
+    {
+        get => hostMaxCopies;
+        set => SetValue(ref hostMaxCopies, value);
     }
 
     #endregion
