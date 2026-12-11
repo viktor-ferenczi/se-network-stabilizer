@@ -18,7 +18,7 @@
 
     <!-- Optional plugin description. If omitted, this will be the same as the Tooltip. 1000 characters max. -->
     <Description>
-        Server side of the Network Stabilizer. It does nothing on its own: players who run the Network Stabilizer client plugin get their link stabilized (duplicate and reorder fixing, jitter buffer, error correction), everybody else plays as before.
+        Server side of the Network Stabilizer. It does nothing on its own: players who run the Network Stabilizer client plugin get their link stabilized (duplicate and reorder fixing, error correction, faster reliable packets), everybody else plays as before.
 
         The config file in Storage/NetworkStabilizer.cfg limits what the clients may ask for.
 
