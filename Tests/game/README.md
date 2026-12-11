@@ -113,3 +113,20 @@ CASES=matrix Tests/game/steam_pair.sh "|delay 40ms 10ms loss 5%|delay 40ms 10ms 
 The client host needs the game, Pulsar with the Remote plugin, a Magnetar seed
 and a Steam account logged in; the variables at the top of the script name
 them.
+
+### A game hosted by a player
+
+`LOBBY=1` tests a friends game instead: `game_rig.py host` starts a Steam client
+here with the client plugin, loads the world as a friends lobby and prints the
+lobby id, and the other host joins it with `+connect_lobby`. The two Steam
+accounts must be friends (`SE2653_HOST_MODE=PUBLIC` lists the lobby publicly
+instead). `HOST_SETTINGS` sets the host's plugin options, like
+`HOST_SETTINGS="Host=false"`. The host takes the machine's SE1 Steam slot
+through `steam-slot.sh`, so it waits while someone plays here.
+
+```bash
+LOBBY=1 CASES=matrix Tests/game/steam_pair.sh "delay 40ms 10ms loss 20%"
+```
+
+Its log, with the host's link lines, lands in
+`~/.se-test/se2653-game-results/<UTC time>-host/host.log`.

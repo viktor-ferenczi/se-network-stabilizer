@@ -8,6 +8,8 @@ as development folders. See README.md next to this file.
 
     python3 Tests/game/game_rig.py run [--cases both,server_only,baseline,client_only]
     python3 Tests/game/game_rig.py stop
+    python3 Tests/game/game_rig.py serve   # a server for steam_pair.sh
+    python3 Tests/game/game_rig.py host    # a friends game for steam_pair.sh LOBBY=1
 
 `run` re-executes itself under `unshare -rn`, prints a PASS/FAIL line per check
 and a summary, and exits with the number of failed checks.
