@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using Shared.Plugin;
 using Shared.Stabilizer;
 using VRage.GameServices;
 
@@ -39,6 +40,8 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
     {
         Inner = inner;
         Engine = new StabilizerEngine(isServer, this);
+        if (Environment.GetEnvironmentVariable("NETWORK_STABILIZER_TRACE") == "1")
+            Engine.Trace = line => Common.Logger?.Info($"Trace {line}");
     }
 
     public static double Now => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
@@ -99,8 +102,12 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
 
         // Packets read after a pause waited in the transport's queue for an unknown
         // time: their delay says nothing about the network
-        Engine.ReceiveTimingValid =
-            lastRead.TryGetValue(channel, out var last) && now - last < ReadPauseMs;
+        var known = lastRead.TryGetValue(channel, out var last);
+        Engine.ReceiveTimingValid = known && now - last < ReadPauseMs;
+        if (known && now - last > Engine.LongestReadPause)
+            Engine.LongestReadPause = now - last;
+        if (known)
+            Engine.OnReadPause(now - last, now);
         lastRead[channel] = now;
 
         ready.TryGetValue(channel, out var queue);
@@ -115,6 +122,8 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
                 break;
 
             now = Now;
+            if (!Engine.ReceiveTimingValid)
+                Engine.StaleReads++;
             if (length >= 2 && buffer[0] == Wire.Magic)
             {
                 Engine.OnPacket(peer, buffer, (int)length, channel, now);

@@ -46,6 +46,14 @@ public class StabilizerEngine
     // an unknown time, they are left out of the delay measurement
     public bool ReceiveTimingValid = true;
 
+    // Diagnostics: receives a line per report interval during the first 30 s of
+    // each session when set
+    public Action<string> Trace;
+
+    // Diagnostics from the caller: packets read after a pause, and the longest pause
+    public long StaleReads;
+    public double LongestReadPause;
+
     // Client: the server the game is connected to, 0 if none
     public ulong ServerPeer;
 
@@ -179,6 +187,21 @@ public class StabilizerEngine
         sessions[peer] = session;
         session.SendHelloAck();
         SessionStarted?.Invoke(session);
+    }
+
+    // Reading stops longer than this only when the process freezes (for example
+    // while the game loads the world), not because of the network
+    public const double FreezeMs = 250;
+
+    // The caller could not read the transport for pauseMs: whatever went missing
+    // meanwhile was lost locally. Losses found in the next second are not counted
+    // toward the loss rate.
+    public void OnReadPause(double pauseMs, double now)
+    {
+        if (pauseMs < FreezeMs)
+            return;
+        foreach (var session in sessions.Values)
+            session.IgnoreLossUntil = now + 1000;
     }
 
     public void Close(ulong peer)

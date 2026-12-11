@@ -91,6 +91,7 @@ internal class StreamReceiver
                 {
                     old.MissingCounted--;
                     session.CorrectMissing(old.CountedInterval);
+                    stats.Corrections++;
                 }
 
                 if (old.Present)
@@ -383,7 +384,7 @@ internal class StreamReceiver
                     // Arrived later than the P99 plus the margin: lost for the game,
                     // but not on the wire
                     stats.Late++;
-                    Account(slot, slot.Arrivals);
+                    Account(slot, slot.Arrivals, now);
                     next++;
                     continue;
                 }
@@ -391,7 +392,7 @@ internal class StreamReceiver
                 if (jitter && now < slot.SendLocal + basis + delay)
                     break;
 
-                Account(slot, slot.Arrivals);
+                Account(slot, slot.Arrivals, now);
                 stats.Delivered++;
                 session.Deliver(slot.Data, slot.Length, channel);
                 next++;
@@ -413,14 +414,23 @@ internal class StreamReceiver
             slot.Used = true;
             slot.Present = false;
             slot.SendLocal = following?.SendLocal ?? now;
-            Account(slot, 0);
+            Account(slot, 0, now);
             next++;
         }
     }
 
     // Counts the copies sent and lost of a packet the playout passed
-    private void Account(Slot slot, int arrivals)
+    private void Account(Slot slot, int arrivals, double now)
     {
+        // Packets that went missing while this process was frozen were lost
+        // locally, not on the network: they don't count toward the loss rate
+        if (arrivals == 0 && now < session.IgnoreLossUntil)
+        {
+            slot.MissingCounted = 0;
+            session.Stats.LostInPause++;
+            return;
+        }
+
         var copies = slot.Copies > 0 ? slot.Copies : lastCopies;
         var missing = copies - Math.Min(arrivals, copies);
         slot.MissingCounted = missing;

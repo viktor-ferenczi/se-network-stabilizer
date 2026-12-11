@@ -139,7 +139,9 @@ public class Endpoint : IStabilizerTransport
     public double StallTo;
     private readonly List<(byte[] Data, int Length)> backlog = new();
 
-    public void StartStall(double from, double to)
+    // drop: the packets arriving during the stall are lost, as when the whole
+    // process freezes and its transport drops them
+    public void StartStall(double from, double to, bool drop = false)
     {
         StallFrom = from;
         StallTo = to;
@@ -147,6 +149,9 @@ public class Endpoint : IStabilizerTransport
             to,
             () =>
             {
+                if (drop)
+                    backlog.Clear();
+                Engine?.OnReadPause(to - from, to);
                 if (Engine != null)
                     Engine.ReceiveTimingValid = false;
                 foreach (var (data, length) in backlog)

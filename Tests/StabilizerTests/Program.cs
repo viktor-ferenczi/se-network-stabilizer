@@ -454,6 +454,26 @@ void TestScenarios()
             + $"loss {stalled.Loss.Loss * 100:F1}%, copies {stallServer.Stats.CopiesSent})"
     );
 
+    // The client process freezes for 8 seconds and the packets sent meanwhile are
+    // lost locally: that is not network loss, so no parity or copies follow
+    var freeze = Run(
+        new LinkModel { BaseMs = 20, JitterMs = 2 },
+        new LinkModel { BaseMs = 20, JitterMs = 2 },
+        true,
+        true,
+        seconds: 14,
+        setup: (c, _) => c.StartStall(5_000, 13_000, drop: true)
+    );
+    var frozen = freeze.Client.Engine.GetSession(100);
+    var freezeServer = freeze.Server.Engine.GetSession(1);
+    Check(
+        frozen.Loss.Loss < 0.01
+            && freezeServer.Stats.ParitySent == 0
+            && frozen.Stats.LostInPause > 0,
+        $"packets lost while the receiver was frozen are not network loss (loss {frozen.Loss.Loss * 100:F1}%, "
+            + $"lost in pause {frozen.Stats.LostInPause}, parity {freezeServer.Stats.ParitySent})"
+    );
+
     // One report of total loss (a stall at the receiver) must not switch to
     // duplicates, a loss that lasts must
     {

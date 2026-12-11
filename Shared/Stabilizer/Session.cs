@@ -15,6 +15,8 @@ public class StabilizerStats
     public long Lost;
     public long Recovered;
     public long Delivered;
+    public long Corrections;
+    public long LostInPause;
 
     public StabilizerStats Clone() => (StabilizerStats)MemberwiseClone();
 }
@@ -48,6 +50,8 @@ public class Session
         new List<(double, byte[], int)>();
     private readonly byte[] control = new byte[64];
 
+    private const double TraceMs = 30_000;
+    private readonly double created;
     private bool clockSet;
     private uint firstSendMs;
     private double firstReceive;
@@ -115,6 +119,7 @@ public class Session
         Settings = settings;
         Random = new Random(unchecked((int)(peer ^ nonce)));
         LastHeard = now;
+        created = now;
         lastUpdate = now;
         nextUpdate = now + UpdateIntervalMs;
 
@@ -251,6 +256,9 @@ public class Session
 
     internal bool ReceiveTimingValid => engine.ReceiveTimingValid;
 
+    // Losses found before this time happened during a pause of the receiver
+    internal double IgnoreLossUntil = double.NegativeInfinity;
+
     internal void SendUnreliable(byte[] data, int length, int channel) =>
         engine.Transport.Send(Peer, data, length, false, channel);
 
@@ -380,6 +388,17 @@ public class Session
         var expected = pendingExpected;
         var missing = Math.Max(0, Math.Min(expected, pendingMissing));
         Loss.Add(expected, missing);
+
+        if (engine.Trace != null && now - created < TraceMs)
+        {
+            var t = Stats;
+            engine.Trace(
+                $"{Peer} t+{now - created:F0} ms: interval expected {expected} missing {pendingMissing} -> loss {Loss.Loss * 100:F1}%, "
+                    + $"received {t.DataReceived} delivered {t.Delivered} lost {t.Lost} late {t.Late} rebuilt {t.Recovered} "
+                    + $"duplicates {t.Duplicates} reordered {t.OutOfOrder} corrections {t.Corrections} lost in pause {t.LostInPause}, "
+                    + $"p99 {Delay.P99:F0} base {Delay.Base:F0} ms, stale reads {engine.StaleReads}, longest read pause {engine.LongestReadPause:F0} ms"
+            );
+        }
 
         // Single losses are what the binomial model expects, only longer bursts count
         if (missing > 0)
