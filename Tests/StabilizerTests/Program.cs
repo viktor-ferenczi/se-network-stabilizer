@@ -738,6 +738,34 @@ void TestScenarios()
         );
     }
 
+    // A player who joined a server and then hosts a game: the client plugin takes
+    // the server's role, which closes the old session and answers Hellos
+    {
+        var end = new Endpoint(new Simulation(1), 1) { Peer = new Endpoint(new Simulation(1), 7) };
+        var engine = new StabilizerEngine(false, end) { ServerPeer = 5 };
+        var closed = 0;
+        engine.SessionClosed += _ => closed++;
+        engine.OnGamePacket(5, 0);
+        var joined = engine.GetSession(5) != null;
+        engine.ServerPeer = 0;
+        engine.SetRole(true);
+        var hello = new byte[Wire.HelloLength];
+        hello[0] = Wire.Magic;
+        hello[1] = Wire.Hello;
+        hello[2] = Wire.Version;
+        hello[3] = 1;
+        new StabilizerSettings().Write(hello, 7);
+        engine.OnPacket(7, hello, hello.Length, 2, 0);
+        var hosted = engine.GetSession(7) is { Active: true };
+        engine.OnGamePacket(9, 0);
+        var noOffer = engine.GetSession(9) == null;
+        engine.SetRole(false);
+        Check(
+            joined && closed == 2 && hosted && noOffer && !engine.Sessions.Any(),
+            "switching between joining and hosting closes the other role's sessions, the host answers Hellos"
+        );
+    }
+
     // The profile of the last connection is applied before the first measurement
     var profiled = new StabilizerEngine(false, new Endpoint(new Simulation(1), 1))
     {

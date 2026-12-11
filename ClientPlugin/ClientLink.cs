@@ -8,7 +8,8 @@ using VRage.GameServices;
 
 namespace ClientPlugin;
 
-// Follows the server the game is connected to and keeps its network profile
+// Follows the server the game is connected to and keeps its network profile.
+// While the player hosts a game for friends, the plugin takes the server's role.
 internal static class ClientLink
 {
     private const double SaveIntervalMs = 10_000;
@@ -25,22 +26,33 @@ internal static class ClientLink
     private static string serverKey;
     private static double nextSave;
     private static double nextLog;
+    private static bool hosting;
 
     public static void Init(IPluginLogger log)
     {
         NetworkHook.Init(false, log);
         NetworkHook.Installed += p2p =>
         {
-            p2p.Engine.SessionStarted += s =>
-                log.Info($"Offering a stabilized link to the server {s.Peer}");
-            p2p.Engine.SessionConfirmed += s =>
-                log.Info($"The server runs the Network Stabilizer, link stabilized: {Describe(s)}");
-            p2p.Engine.ModeChanged += s =>
-                log.Info($"Link to the server {s.Peer} changed: {Modes(s)}");
-            p2p.Engine.SessionClosed += s =>
+            var engine = p2p.Engine;
+            HostLog.Attach(engine, log, () => Config.Current.LogStatistics);
+            engine.SessionStarted += s =>
             {
+                if (!engine.IsServer)
+                    log.Info($"Offering a stabilized link to the server {s.Peer}");
+            };
+            engine.SessionConfirmed += s =>
+                log.Info($"The server runs the Network Stabilizer, link stabilized: {Describe(s)}");
+            engine.ModeChanged += s =>
+            {
+                if (!engine.IsServer)
+                    log.Info($"Link to the server {s.Peer} changed: {Modes(s)}");
+            };
+            engine.SessionClosed += s =>
+            {
+                if (engine.IsServer)
+                    return;
                 log.Info($"Link to the server {s.Peer} closed: {Describe(s)}");
-                if (p2p.Engine.ProbeIntervalMs > 0)
+                if (engine.ProbeIntervalMs > 0)
                     log.Info(
                         $"Probes from the server: {s.Probes.Describe()}. Client sends: {p2p.Engine.DescribeSends(StabilizingPeer2Peer.Now)}"
                     );
@@ -56,15 +68,40 @@ internal static class ClientLink
             return;
 
         var config = Config.Current;
+        var game = MyMultiplayer.Static;
 
-        // Only dedicated servers run the server plugin, so lobby games are left alone
-        var client = MyMultiplayer.Static;
-        var dedicated = client != null && client.GetType() == DedicatedClientType;
-        var peer = config.Enabled && dedicated ? client.ServerId : 0;
+        // Hosting a game for friends: stabilize the players who join with the plugin
+        if (game is { IsServer: true })
+        {
+            if (!hosting)
+            {
+                SaveProfile(p2p);
+                server = 0;
+                serverKey = null;
+                hosting = true;
+                log.Info(
+                    config.Host
+                        ? $"Hosting the game {game.LobbyId}: stabilizing the friends who join with the plugin"
+                        : $"Hosting the game {game.LobbyId}: stabilizing joining friends is turned off"
+                );
+            }
+            p2p.Access(engine =>
+            {
+                engine.SetRole(true);
+                engine.ServerPeer = 0;
+                engine.Enabled = config.Host;
+                engine.Limits = config.ToLimits();
+            });
+            return;
+        }
+
+        // A dedicated server or a friend's game: offer the host a stabilized link
+        var peer = config.Enabled && game != null ? game.ServerId : 0;
         var now = StabilizingPeer2Peer.Now;
 
-        if (peer != server)
+        if (peer != server || hosting)
         {
+            hosting = false;
             SaveProfile(p2p);
 
             server = peer;
@@ -72,7 +109,10 @@ internal static class ClientLink
             NetworkProfile profile = null;
             if (peer != 0)
             {
-                var address = GetServerItem(client)?.ConnectionString;
+                var address =
+                    game.GetType() == DedicatedClientType
+                        ? GetServerItem(game)?.ConnectionString
+                        : null;
                 serverKey = string.IsNullOrEmpty(address) ? peer.ToString() : address;
                 profile = ProfileStore.Load(serverKey);
                 log.Info(
@@ -86,6 +126,7 @@ internal static class ClientLink
             // live session could leave the two ends disagreeing
             p2p.Access(engine =>
             {
+                engine.SetRole(false);
                 engine.Enabled = config.Enabled;
                 engine.Settings = config.ToSettings();
                 engine.Profile = profile;

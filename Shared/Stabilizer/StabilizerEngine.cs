@@ -25,7 +25,8 @@ public class StabilizerEngine
     private readonly List<ulong> closing = new List<ulong>();
     private readonly Random random = new Random();
 
-    public readonly bool IsServer;
+    // The client plugin switches to the server role while the player hosts a game
+    public bool IsServer { get; private set; }
     public readonly IStabilizerTransport Transport;
 
     // Client: the settings sent to the server. Server: unused.
@@ -100,6 +101,18 @@ public class StabilizerEngine
     }
 
     public IEnumerable<Session> Sessions => sessions.Values;
+
+    // Closes the sessions of the other role, they can't carry on in this one
+    public void SetRole(bool server)
+    {
+        if (server == IsServer)
+            return;
+        IsServer = server;
+        closing.AddRange(sessions.Keys);
+        foreach (var peer in closing)
+            Close(peer);
+        closing.Clear();
+    }
 
     public Session GetSession(ulong peer) => sessions.TryGetValue(peer, out var s) ? s : null;
 
