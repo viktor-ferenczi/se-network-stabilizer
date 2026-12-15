@@ -69,6 +69,15 @@ void CheckQueues()
     var endpoint = new Endpoint(sim, 1) { Peer = new Endpoint(sim, 2) };
     var engine = new StabilizerEngine(true, endpoint);
     Session Fresh() => new Session(engine, 2, 1, new StabilizerSettings(), 0);
+    var copies = Fresh();
+    for (var i = 0; i < QueueLimits.Packets; i++)
+        copies.Schedule(0, 5, frame, frame.Length, 2);
+    Check(!copies.Schedule(0, 5, frame, frame.Length, 2), "scheduled duplicates have a packet cap");
+    copies.Tick(500);
+    Check(
+        copies.Stats.CopiesSent == 0 && copies.Schedule(500, 5, frame, frame.Length, 2),
+        "a paused sender discards stale duplicates"
+    );
     var session = Fresh();
     var receiver = new ReliableReceiver(session, 2);
     receiver.OnTransport(0, frame, 0, frame.Length);

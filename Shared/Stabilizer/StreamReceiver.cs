@@ -415,7 +415,11 @@ internal class StreamReceiver
                     continue;
                 }
 
-                if (jitter && now < slot.SendLocal + basis + delay)
+                if (
+                    jitter
+                    && now - slot.Arrival < QueueLimits.HoldMs
+                    && now < slot.SendLocal + basis + delay
+                )
                     break;
 
                 Account(slot, slot.Arrivals, now);
@@ -431,7 +435,10 @@ internal class StreamReceiver
             {
                 if (following == null)
                     break;
-                var until = following.SendLocal + basis + deadline;
+                var until = Math.Min(
+                    following.Arrival + QueueLimits.HoldMs,
+                    following.SendLocal + basis + deadline
+                );
                 var hold = session.Settings.MaxHoldMs;
                 if (hold >= 0)
                     until = Math.Min(until, following.Arrival + hold);

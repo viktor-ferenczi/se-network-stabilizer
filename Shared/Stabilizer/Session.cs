@@ -57,8 +57,8 @@ public class Session
     private readonly Dictionary<int, StreamSender> senders = new Dictionary<int, StreamSender>();
     private readonly Dictionary<int, StreamReceiver> receivers =
         new Dictionary<int, StreamReceiver>();
-    private readonly List<(double Time, byte[] Data, int Channel)> scheduled =
-        new List<(double, byte[], int)>();
+    private readonly List<(double Time, double Created, byte[] Data, int Channel)> scheduled =
+        new List<(double, double, byte[], int)>();
     private readonly byte[] control = new byte[64];
 
     private const double TraceMs = 60_000;
@@ -341,8 +341,15 @@ public class Session
     internal void SendUnreliable(byte[] data, int length, int channel) =>
         engine.Transport.Send(Peer, data, length, false, channel);
 
-    internal void Schedule(double time, byte[] data, int channel) =>
-        scheduled.Add((time, data, channel));
+    internal bool Schedule(double now, double delay, byte[] data, int length, int channel)
+    {
+        if (scheduled.Count >= QueueLimits.Packets || delay >= QueueLimits.StateMs)
+            return false;
+        var copy = new byte[length];
+        Array.Copy(data, copy, length);
+        scheduled.Add((now + delay, now, copy, channel));
+        return true;
+    }
 
     internal void Deliver(byte[] data, int length, int channel, double arrival)
     {
@@ -671,6 +678,8 @@ public class Session
             if (now < item.Time)
                 continue;
             scheduled.RemoveAt(i);
+            if (now - item.Created >= QueueLimits.StateMs)
+                continue;
             engine.Transport.Send(Peer, item.Data, item.Data.Length, false, item.Channel);
             Stats.CopiesSent++;
         }

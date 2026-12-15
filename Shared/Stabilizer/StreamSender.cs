@@ -54,9 +54,8 @@ internal class StreamSender
         for (var c = 1; c < copies; c++)
         {
             var delay = spacing * (c - 0.5 + session.Random.NextDouble());
-            var copy = new byte[size];
-            Array.Copy(packet, copy, size);
-            session.Schedule(now + delay, copy, channel);
+            if (!session.Schedule(now, delay, packet, size, channel))
+                break;
         }
 
         if (!fec)
