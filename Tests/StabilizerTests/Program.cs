@@ -44,6 +44,24 @@ void CheckQueues()
         ready.Count == 0 && failed.SetEquals(new ulong[] { 2 }),
         "10 s in the ready queue requires a reconnect"
     );
+    ready.TryAdd(new ReadyQueue.Packet(3, frame, frame.Length, 0, true, stabilized: false));
+    failed.Clear();
+    ready.TryAdd(state);
+    ready.TryAdd(reliable);
+    ready.Expire(500, failed);
+    Check(
+        ready.Count == 2 && failed.Count == 0,
+        "vanilla traffic cannot hide expired state behind it"
+    );
+    ready.Expire(60000, failed);
+    Check(
+        failed.SetEquals(new ulong[] { 2 }),
+        "only the stalled stabilized peer fails on a mixed channel"
+    );
+    Check(
+        ready.Count == 1 && ready.Dequeue().Peer == 3 && !failed.Contains(3),
+        "a long game read pause does not disconnect a vanilla peer"
+    );
     for (int i = 0; i < 1800; i++)
         ready.TryAdd(state);
     ready.TryAdd(reliable);
@@ -69,6 +87,24 @@ void CheckQueues()
     var endpoint = new Endpoint(sim, 1) { Peer = new Endpoint(sim, 2) };
     var engine = new StabilizerEngine(true, endpoint);
     Session Fresh() => new Session(engine, 2, 1, new StabilizerSettings(), 0);
+    foreach (var first in new uint[] { 8, 0 })
+    {
+        var sync = Fresh();
+        var raced = new ReliableReceiver(sync, 2);
+        raced.OnCopy(unchecked(first - 1), frame, 0, frame.Length);
+        sync.Tick(8000);
+        raced.OnCopy(first + 2, frame, 0, frame.Length);
+        raced.OnTransport(first, frame, 0, frame.Length);
+        raced.Tick(10001);
+        Check(!sync.NeedsReconnect && raced.Held == 1, $"sync at {first} drops only older copies");
+        sync.Tick(10002);
+        raced.OnTransport(first + 1, frame, 0, frame.Length);
+        raced.Tick(30000);
+        Check(
+            !sync.NeedsReconnect && raced.Held == 0 && sync.Stats.ReliableDelivered == 3,
+            $"sync at {first} retains future copies without a phantom gap"
+        );
+    }
     var copies = Fresh();
     for (var i = 0; i < QueueLimits.Packets; i++)
         copies.Schedule(0, 5, frame, frame.Length, 2);

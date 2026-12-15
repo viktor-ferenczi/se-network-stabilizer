@@ -19,6 +19,7 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport, ITimedDe
     private readonly HashSet<ulong> failed = new HashSet<ulong>();
     private event Action<ulong, string> QueueFailed;
     private readonly object sync = new object();
+    private readonly VRage.Crc32 crc = new VRage.Crc32();
 
     // Channels the game reads, read on every network tick even while the game
     // doesn't (for example while it loads the world), so that the arrival times
@@ -96,15 +97,39 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport, ITimedDe
         int length,
         int channel,
         bool reliable,
-        double arrival
+        double arrival,
+        bool stabilized = true
     )
     {
         if (failed.Contains(peer))
             return;
         if (!ready.TryGetValue(channel, out var queue))
             ready[channel] = queue = new ReadyQueue();
-        if (!queue.TryAdd(new ReadyQueue.Packet(peer, data, length, arrival, reliable)) && reliable)
+        if (
+            !queue.TryAdd(new ReadyQueue.Packet(peer, data, length, arrival, reliable, stabilized))
+            && reliable
+        )
             failed.Add(peer);
+    }
+
+    private bool IsPlainUnreliable(byte[] buffer, int length, int channel)
+    {
+        if (
+            (channel != 0 && channel != 2)
+            || length < 10
+            || buffer[0] != Wire.GamePacketMagic
+            || buffer[6] != 0
+            || buffer[7] != 1
+        )
+            return false;
+        // The gateway recognizes vanilla CLIENT_UPDATE even without a CRC.
+        if (channel == 2 && buffer[8] == 9 && buffer[1] == 0)
+            return true;
+        if (buffer[1] != 1)
+            return false;
+        crc.Initialize();
+        crc.ComputeHash(buffer, 6, length - 6);
+        return new Reader(buffer, 2).UInt() == crc.CrcValue;
     }
 
     // Reads from the real transport until a packet is ready for the game, or until
@@ -146,14 +171,9 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport, ITimedDe
             else
             {
                 Engine.OnGamePacket(peer, now);
-                // Vanilla MyNetworkWriter sets the CRC flag on unreliable frames only.
-                var reliable = !(
-                    length >= 8
-                    && buffer[0] == Wire.GamePacketMagic
-                    && buffer[1] == 1
-                    && buffer[7] == 1
-                );
-                Enqueue(peer, buffer, (int)length, channel, reliable, now);
+                var reliable = !IsPlainUnreliable(buffer, (int)length, channel);
+                var stabilized = Engine.GetSession(peer)?.Confirmed == true;
+                Enqueue(peer, buffer, (int)length, channel, reliable, now, stabilized);
             }
 
             ready.TryGetValue(channel, out queue);

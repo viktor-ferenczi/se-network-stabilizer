@@ -94,6 +94,17 @@ internal class ReliableReceiver
         {
             synced = true;
             next = seq;
+            // A raced copy may predate the first transport packet, including across wrap.
+            foreach (var key in held.Keys.Where(key => unchecked((int)(key - seq)) < 0).ToArray())
+            {
+                heldBytes -= held[key].Data.Length;
+                held.Remove(key);
+            }
+            foreach (
+                var key in assemblies.Keys.Where(key => unchecked((int)(key - seq)) < 0).ToArray()
+            )
+                assemblies.Remove(key);
+            RefreshOldest();
         }
         else if ((int)(seq - lastTransport) > 1)
         {
@@ -178,9 +189,10 @@ internal class ReliableReceiver
                 stats.ReliableRaced++;
             session.DeliverReliable(packet.Data, channel, packet.Arrival);
         }
-        if (held.Count == 0)
-            oldest = double.NaN;
-        else if (start != next)
-            oldest = held.Values.Min(packet => packet.Arrival);
+        if (start != next)
+            RefreshOldest();
     }
+
+    private void RefreshOldest() =>
+        oldest = held.Count == 0 ? double.NaN : held.Values.Min(packet => packet.Arrival);
 }
