@@ -3,6 +3,11 @@ using System.Collections.Generic;
 
 namespace Shared.Stabilizer;
 
+internal interface ITimedDelivery
+{
+    void Deliver(ulong peer, byte[] data, int length, int channel, bool reliable, double arrival);
+}
+
 public interface IStabilizerTransport
 {
     // Sends a packet to the peer through the real transport

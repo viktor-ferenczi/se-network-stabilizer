@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Shared.Network;
 using Shared.Stabilizer;
 using StabilizerTests;
 
@@ -21,6 +22,146 @@ void Check(bool ok, string what)
     if (!ok)
         failures++;
 }
+
+void CheckQueues()
+{
+    var ready = new ReadyQueue();
+    var failed = new HashSet<ulong>();
+    var frame = new byte[24];
+    var state = new ReadyQueue.Packet(1, frame, frame.Length, 0, false);
+    var reliable = new ReadyQueue.Packet(2, frame, frame.Length, 0, true);
+    ready.TryAdd(state);
+    ready.TryAdd(reliable);
+    ready.Expire(499, failed);
+    Check(ready.Count == 2, "an input younger than 500 ms survives");
+    ready.Expire(500, failed);
+    Check(
+        ready.Count == 1 && ready.Peek().Peer == 2 && failed.Count == 0,
+        "500 ms drops only stale state"
+    );
+    ready.Expire(10000, failed);
+    Check(
+        ready.Count == 0 && failed.SetEquals(new ulong[] { 2 }),
+        "10 s in the ready queue requires a reconnect"
+    );
+    ready.TryAdd(new ReadyQueue.Packet(3, frame, frame.Length, 0, true, stabilized: false));
+    failed.Clear();
+    ready.TryAdd(state);
+    ready.TryAdd(reliable);
+    ready.Expire(500, failed);
+    Check(
+        ready.Count == 2 && failed.Count == 0,
+        "vanilla traffic cannot hide expired state behind it"
+    );
+    ready.Expire(60000, failed);
+    Check(
+        failed.SetEquals(new ulong[] { 2 }),
+        "only the stalled stabilized peer fails on a mixed channel"
+    );
+    Check(
+        ready.Count == 1 && ready.Dequeue().Peer == 3 && !failed.Contains(3),
+        "a long game read pause does not disconnect a vanilla peer"
+    );
+    for (int i = 0; i < 1800; i++)
+        ready.TryAdd(state);
+    ready.TryAdd(reliable);
+    ready.RemovePeer(1);
+    Check(
+        ready.Count == 1 && ready.Dequeue().Peer == 2 && ready.Bytes == 0,
+        "closing one peer removes only its unread packets"
+    );
+    for (int i = 0; i < QueueLimits.Packets; i++)
+        ready.TryAdd(reliable);
+    Check(
+        ready.Count == QueueLimits.Packets && !ready.TryAdd(reliable),
+        "ready queue has a packet cap"
+    );
+    ready.RemovePeer(2);
+    var large = new byte[1024 * 1024];
+    var big = new ReadyQueue.Packet(1, large, large.Length, 0, true);
+    for (int i = 0; i < QueueLimits.Bytes / large.Length; i++)
+        ready.TryAdd(big);
+    Check(ready.Bytes == QueueLimits.Bytes && !ready.TryAdd(state), "ready queue has a byte cap");
+
+    var sim = new Simulation(1);
+    var endpoint = new Endpoint(sim, 1) { Peer = new Endpoint(sim, 2) };
+    var engine = new StabilizerEngine(true, endpoint);
+    Session Fresh() => new Session(engine, 2, 1, new StabilizerSettings(), 0);
+    foreach (var first in new uint[] { 8, 0 })
+    {
+        var sync = Fresh();
+        var raced = new ReliableReceiver(sync, 2);
+        raced.OnCopy(unchecked(first - 1), frame, 0, frame.Length);
+        sync.Tick(8000);
+        raced.OnCopy(first + 2, frame, 0, frame.Length);
+        raced.OnTransport(first, frame, 0, frame.Length);
+        raced.Tick(10001);
+        Check(!sync.NeedsReconnect && raced.Held == 1, $"sync at {first} drops only older copies");
+        sync.Tick(10002);
+        raced.OnTransport(first + 1, frame, 0, frame.Length);
+        raced.Tick(30000);
+        Check(
+            !sync.NeedsReconnect && raced.Held == 0 && sync.Stats.ReliableDelivered == 3,
+            $"sync at {first} retains future copies without a phantom gap"
+        );
+    }
+    var copies = Fresh();
+    for (var i = 0; i < QueueLimits.Packets; i++)
+        copies.Schedule(0, 5, frame, frame.Length, 2);
+    Check(!copies.Schedule(0, 5, frame, frame.Length, 2), "scheduled duplicates have a packet cap");
+    copies.Tick(500);
+    Check(
+        copies.Stats.CopiesSent == 0 && copies.Schedule(500, 5, frame, frame.Length, 2),
+        "a paused sender discards stale duplicates"
+    );
+    var delayed = Fresh();
+    void Original(byte seq, double at)
+    {
+        var packet = new byte[Wire.ReliableHeader + 24];
+        packet[0] = Wire.Magic;
+        packet[1] = Wire.Reliable;
+        packet[2] = seq;
+        packet[Wire.ReliableHeader] = Wire.GamePacketMagic;
+        delayed.OnPacket(packet, packet.Length, 2, at);
+    }
+    Original(0, 0);
+    Original(2, 1);
+    Original(1, 10001);
+    Check(
+        delayed.NeedsReconnect && delayed.Stats.ReliableDelivered == 1,
+        "a late original cannot release an expired gap between ticks"
+    );
+    var session = Fresh();
+    var receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    receiver.OnTransport(2, frame, 0, frame.Length);
+    receiver.Tick(0);
+    receiver.Tick(9999);
+    Check(!session.NeedsReconnect && receiver.Held == 1, "reliable gap can recover before 10 s");
+    receiver.Tick(10000);
+    Check(session.NeedsReconnect, "10 s reliable gap requires a reconnect");
+    session = Fresh();
+    receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    for (uint i = 2; i < QueueLimits.Packets + 3; i++)
+        receiver.OnTransport(i, frame, 0, frame.Length);
+    Check(
+        session.NeedsReconnect && receiver.Held == QueueLimits.Packets,
+        "transport originals cannot bypass the reliable packet cap"
+    );
+    session = Fresh();
+    receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    for (uint i = 2; i < 19; i++)
+        receiver.OnTransport(i, large, 0, large.Length);
+    Check(
+        session.NeedsReconnect && receiver.Held == 16,
+        "a reliable gap cannot hold more than 16 MiB"
+    );
+}
+
+if (args.Length == 0)
+    CheckQueues();
 
 if (args.Length > 0 && args[0] == "udp")
     return UdpHarness.Run(args);

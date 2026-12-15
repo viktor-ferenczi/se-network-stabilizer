@@ -13,17 +13,13 @@ namespace Shared.Network;
 //
 // The game sends and receives on its network thread (MyNetworkMonitor), the
 // plugin touches the engine from the game thread, so every call takes the lock.
-public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
+public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport, ITimedDelivery
 {
-    private struct Packet
-    {
-        public ulong Peer;
-        public byte[] Data;
-        public int Length;
-    }
-
-    private readonly Dictionary<int, Queue<Packet>> ready = new Dictionary<int, Queue<Packet>>();
+    private readonly Dictionary<int, ReadyQueue> ready = new Dictionary<int, ReadyQueue>();
+    private readonly HashSet<ulong> failed = new HashSet<ulong>();
+    private event Action<ulong, string> QueueFailed;
     private readonly object sync = new object();
+    private readonly VRage.Crc32 crc = new VRage.Crc32();
 
     // Channels the game reads, read on every network tick even while the game
     // doesn't (for example while it loads the world), so that the arrival times
@@ -76,32 +72,69 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
             Engine.OnSendRefused(data, length, reliable);
     }
 
-    void IStabilizerTransport.Deliver(ulong peer, byte[] data, int length, int channel)
+    void IStabilizerTransport.Deliver(ulong peer, byte[] data, int length, int channel) =>
+        ((ITimedDelivery)this).Deliver(peer, data, length, channel, true, Now);
+
+    void ITimedDelivery.Deliver(
+        ulong peer,
+        byte[] data,
+        int length,
+        int channel,
+        bool reliable,
+        double arrival
+    )
     {
         var copy = new byte[length];
         Array.Copy(data, copy, length);
-        Enqueue(peer, copy, length, channel);
+        Enqueue(peer, copy, length, channel, reliable, arrival);
     }
 
     #endregion
 
-    private void Enqueue(ulong peer, byte[] data, int length, int channel)
+    private void Enqueue(
+        ulong peer,
+        byte[] data,
+        int length,
+        int channel,
+        bool reliable,
+        double arrival,
+        bool stabilized = true
+    )
     {
+        if (failed.Contains(peer))
+            return;
         if (!ready.TryGetValue(channel, out var queue))
-            ready[channel] = queue = new Queue<Packet>();
-        queue.Enqueue(
-            new Packet
-            {
-                Peer = peer,
-                Data = data,
-                Length = length,
-            }
-        );
+            ready[channel] = queue = new ReadyQueue();
+        if (
+            !queue.TryAdd(new ReadyQueue.Packet(peer, data, length, arrival, reliable, stabilized))
+            && reliable
+        )
+            failed.Add(peer);
+    }
+
+    private bool IsPlainUnreliable(byte[] buffer, int length, int channel)
+    {
+        if (
+            (channel != 0 && channel != 2)
+            || length < 10
+            || buffer[0] != Wire.GamePacketMagic
+            || buffer[6] != 0
+            || buffer[7] != 1
+        )
+            return false;
+        // The gateway recognizes vanilla CLIENT_UPDATE even without a CRC.
+        if (channel == 2 && buffer[8] == 9 && buffer[1] == 0)
+            return true;
+        if (buffer[1] != 1)
+            return false;
+        crc.Initialize();
+        crc.ComputeHash(buffer, 6, length - 6);
+        return new Reader(buffer, 2).UInt() == crc.CrcValue;
     }
 
     // Reads from the real transport until a packet is ready for the game, or until
     // the transport is empty
-    private Queue<Packet> Pump(int channel, bool all = false)
+    private ReadyQueue Pump(int channel, bool all = false)
     {
         polled.Add(channel);
         var now = Now;
@@ -117,6 +150,7 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
         lastRead[channel] = now;
 
         ready.TryGetValue(channel, out var queue);
+        queue?.Expire(now, failed);
         while (
             (all || queue == null || queue.Count == 0)
             && Inner.IsPacketAvailable(out var size, channel)
@@ -137,12 +171,15 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
             else
             {
                 Engine.OnGamePacket(peer, now);
-                Enqueue(peer, buffer, (int)length, channel);
+                var reliable = !IsPlainUnreliable(buffer, (int)length, channel);
+                var stabilized = Engine.GetSession(peer)?.Confirmed == true;
+                Enqueue(peer, buffer, (int)length, channel, reliable, now, stabilized);
             }
 
             ready.TryGetValue(channel, out queue);
         }
 
+        queue?.Expire(Now, failed);
         Engine.ReceiveTimingValid = true;
         return queue;
     }
@@ -174,8 +211,14 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
                 return false;
             }
 
+            if (queue.Peek().Length > buffer.Length)
+            {
+                dataSize = (uint)queue.Peek().Length;
+                remoteUser = 0;
+                return false;
+            }
             var packet = queue.Dequeue();
-            var length = Math.Min(packet.Length, buffer.Length);
+            var length = packet.Length;
             Array.Copy(packet.Data, buffer, length);
             dataSize = (uint)length;
             remoteUser = packet.Peer;
@@ -216,6 +259,29 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
                 Pump(channel, true);
 
             Engine.Tick(Now);
+            foreach (var session in Engine.Sessions)
+                if (session.NeedsReconnect)
+                    failed.Add(session.Peer);
+        }
+        DrainFailures();
+    }
+
+    private void DrainFailures()
+    {
+        ulong[] peers;
+        lock (sync)
+        {
+            if (failed.Count == 0)
+                return;
+            peers = new ulong[failed.Count];
+            failed.CopyTo(peers);
+        }
+        foreach (var peer in peers)
+        {
+            const string reason = "Network Stabilizer reliable queue overflow or timeout";
+            Common.Logger?.Warning($"{reason} for {peer}, closing session");
+            CloseSession(peer);
+            QueueFailed?.Invoke(peer, reason);
         }
     }
 
@@ -224,7 +290,12 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
     public bool CloseSession(ulong remotePeerId)
     {
         lock (sync)
+        {
+            failed.Remove(remotePeerId);
+            foreach (var queue in ready.Values)
+                queue.RemovePeer(remotePeerId);
             Engine.Close(remotePeerId);
+        }
         return Inner.CloseSession(remotePeerId);
     }
 
@@ -254,8 +325,16 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport
 
     public event Action<ulong, string> ConnectionFailed
     {
-        add => Inner.ConnectionFailed += value;
-        remove => Inner.ConnectionFailed -= value;
+        add
+        {
+            Inner.ConnectionFailed += value;
+            QueueFailed += value;
+        }
+        remove
+        {
+            Inner.ConnectionFailed -= value;
+            QueueFailed -= value;
+        }
     }
 
     public bool AcceptSession(ulong remotePeerId) => Inner.AcceptSession(remotePeerId);

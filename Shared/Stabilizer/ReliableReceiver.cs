@@ -14,13 +14,13 @@ namespace Shared.Stabilizer;
 // a gap that outlives the parity window gets its copies asked for again.
 internal class ReliableReceiver
 {
-    // Copies arriving this far ahead of a gap are left to the transport
-    private const int MaxHeld = 4096;
+    private int heldBytes;
 
     // How often a gap is asked for, and the most asked for at once
     private const double ResendIntervalMs = 60;
     private const int MaxResend = 64;
 
+    private double oldest = double.NaN;
     private double gapSince = double.NaN;
     private double nextResend;
 
@@ -31,8 +31,8 @@ internal class ReliableReceiver
     private const int MaxAssemblies = 64;
     private readonly Dictionary<uint, byte[][]> assemblies = new Dictionary<uint, byte[][]>();
 
-    private readonly Dictionary<uint, (byte[] Data, bool Raced)> held =
-        new Dictionary<uint, (byte[], bool)>();
+    private readonly Dictionary<uint, (byte[] Data, bool Raced, double Arrival)> held =
+        new Dictionary<uint, (byte[], bool, double)>();
 
     // The numbering starts at the first packet the transport brings: copies can
     // overtake reliable packets sent before the link started racing, the
@@ -63,6 +63,8 @@ internal class ReliableReceiver
 
     public void Tick(double now)
     {
+        if (now - oldest >= QueueLimits.ReliableMs)
+            session.NeedsReconnect = true;
         if (!synced || held.Count == 0 || held.ContainsKey(next))
         {
             gapSince = double.NaN;
@@ -76,7 +78,7 @@ internal class ReliableReceiver
             gapSince = now;
             nextResend = now + session.Settings.FecWindowMs + 10;
         }
-        if (now < nextResend)
+        if (session.NeedsReconnect || now < nextResend)
             return;
         nextResend = now + ResendIntervalMs;
 
@@ -92,6 +94,17 @@ internal class ReliableReceiver
         {
             synced = true;
             next = seq;
+            // A raced copy may predate the first transport packet, including across wrap.
+            foreach (var key in held.Keys.Where(key => unchecked((int)(key - seq)) < 0).ToArray())
+            {
+                heldBytes -= held[key].Data.Length;
+                held.Remove(key);
+            }
+            foreach (
+                var key in assemblies.Keys.Where(key => unchecked((int)(key - seq)) < 0).ToArray()
+            )
+                assemblies.Remove(key);
+            RefreshOldest();
         }
         else if ((int)(seq - lastTransport) > 1)
         {
@@ -139,28 +152,47 @@ internal class ReliableReceiver
 
     private void Accept(uint seq, byte[] buffer, int offset, int length, bool raced)
     {
+        if (session.Now - oldest >= QueueLimits.ReliableMs)
+            session.NeedsReconnect = true;
+        if (session.NeedsReconnect)
+            return;
         var stats = session.Stats;
         if ((synced && (int)(seq - next) < 0) || held.ContainsKey(seq))
             stats.ReliableDuplicates++;
-        else if (!raced || held.Count < MaxHeld)
+        else
         {
+            if (held.Count >= QueueLimits.Packets || length > QueueLimits.Bytes - heldBytes)
+            {
+                session.NeedsReconnect = true;
+                return;
+            }
+            heldBytes += length;
             var data = new byte[length];
             Array.Copy(buffer, offset, data, 0, length);
-            held[seq] = (data, raced);
+            held[seq] = (data, raced, session.Now);
+            if (double.IsNaN(oldest))
+                oldest = session.Now;
         }
 
         if (!synced)
             return;
 
+        var start = next;
         while (held.TryGetValue(next, out var packet))
         {
             held.Remove(next);
+            heldBytes -= packet.Data.Length;
             assemblies.Remove(next);
             next++;
             stats.ReliableDelivered++;
             if (packet.Raced)
                 stats.ReliableRaced++;
-            session.DeliverReliable(packet.Data, channel);
+            session.DeliverReliable(packet.Data, channel, packet.Arrival);
         }
+        if (start != next)
+            RefreshOldest();
     }
+
+    private void RefreshOldest() =>
+        oldest = held.Count == 0 ? double.NaN : held.Values.Min(packet => packet.Arrival);
 }

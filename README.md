@@ -113,6 +113,18 @@ clients may ask for: `AllowJitter`, `AllowFec`, `AllowDuplicate`,
 turns the plugin off for new links, `LogSessions` (false) logs each link's
 start, mode changes and statistics.
 
+## Queue limits
+
+The plugin drops unreliable state after 500 ms of local waiting. It limits
+playout holds to 450 ms and keeps at most 4,096 scheduled copies per peer.
+Each game channel can hold up to 4,096 unread packets or 16 MiB. The same
+limits apply to each peer and channel waiting for a missing reliable packet.
+Originals and redundant copies share this budget. If a reliable packet cannot
+fit, the plugin closes that peer and reports a connection failure. The 10-second
+deadline on unread reliable packets applies only after both peers confirm
+stabilization. A vanilla peer can wait through a long load or save within the
+same capacity limits. Closing a peer clears its unread packets.
+
 ## Limitations
 
 - A game hosted by a player is stabilized only if the host runs the client

@@ -17,6 +17,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)Logging\PluginLogger.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Network\HostLog.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Network\NetworkHook.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Network\ReadyQueue.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\QueueLimits.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Network\StabilizingPeer2Peer.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Estimators.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Stabilizer\Policy.cs" />

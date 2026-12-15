@@ -57,8 +57,8 @@ public class Session
     private readonly Dictionary<int, StreamSender> senders = new Dictionary<int, StreamSender>();
     private readonly Dictionary<int, StreamReceiver> receivers =
         new Dictionary<int, StreamReceiver>();
-    private readonly List<(double Time, byte[] Data, int Channel)> scheduled =
-        new List<(double, byte[], int)>();
+    private readonly List<(double Time, double Created, byte[] Data, int Channel)> scheduled =
+        new List<(double, double, byte[], int)>();
     private readonly byte[] control = new byte[64];
 
     private const double TraceMs = 60_000;
@@ -73,6 +73,7 @@ public class Session
     private double nextHello;
 
     public readonly ulong Peer;
+    public bool NeedsReconnect { get; internal set; }
     public readonly uint Nonce;
     public StabilizerSettings Settings;
     public readonly StabilizerStats Stats = new StabilizerStats();
@@ -113,6 +114,7 @@ public class Session
 
     // Time of the packet or tick being handled
     private double now;
+    internal double Now => now;
     public readonly Random Random;
 
     // We send stabilized packets to the peer
@@ -339,10 +341,17 @@ public class Session
     internal void SendUnreliable(byte[] data, int length, int channel) =>
         engine.Transport.Send(Peer, data, length, false, channel);
 
-    internal void Schedule(double time, byte[] data, int channel) =>
-        scheduled.Add((time, data, channel));
+    internal bool Schedule(double now, double delay, byte[] data, int length, int channel)
+    {
+        if (scheduled.Count >= QueueLimits.Packets || delay >= QueueLimits.StateMs)
+            return false;
+        var copy = new byte[length];
+        Array.Copy(data, copy, length);
+        scheduled.Add((now + delay, now, copy, channel));
+        return true;
+    }
 
-    internal void Deliver(byte[] data, int length, int channel)
+    internal void Deliver(byte[] data, int length, int channel, double arrival)
     {
         // A raced copy of a reliable packet, it goes in order with the transport's copies
         if (length >= Wire.ReliableHeader && data[0] == Wire.Magic && data[1] == Wire.ReliableCopy)
@@ -375,16 +384,24 @@ public class Session
             return;
         }
 
-        engine.Transport.Deliver(Peer, data, length, channel);
+        DeliverGame(data, length, channel, false, arrival);
+    }
+
+    private void DeliverGame(byte[] data, int length, int channel, bool reliable, double arrival)
+    {
+        if (engine.Transport is ITimedDelivery timed)
+            timed.Deliver(Peer, data, length, channel, reliable, arrival);
+        else
+            engine.Transport.Deliver(Peer, data, length, channel);
     }
 
     // A reliable packet's turn came: ours (a probe) or the game's
-    internal void DeliverReliable(byte[] data, int channel)
+    internal void DeliverReliable(byte[] data, int channel, double arrival)
     {
         if (data.Length >= 2 && data[0] == Wire.Magic)
             OnPacket(data, data.Length, channel, now);
         else
-            engine.Transport.Deliver(Peer, data, data.Length, channel);
+            DeliverGame(data, data.Length, channel, true, arrival);
     }
 
     // Anything off with the reliable numbering, for the logs; empty when all is well
@@ -661,6 +678,8 @@ public class Session
             if (now < item.Time)
                 continue;
             scheduled.RemoveAt(i);
+            if (now - item.Created >= QueueLimits.StateMs)
+                continue;
             engine.Transport.Send(Peer, item.Data, item.Data.Length, false, item.Channel);
             Stats.CopiesSent++;
         }
