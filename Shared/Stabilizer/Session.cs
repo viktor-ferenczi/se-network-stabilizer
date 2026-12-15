@@ -73,6 +73,7 @@ public class Session
     private double nextHello;
 
     public readonly ulong Peer;
+    public bool NeedsReconnect { get; internal set; }
     public readonly uint Nonce;
     public StabilizerSettings Settings;
     public readonly StabilizerStats Stats = new StabilizerStats();
@@ -113,6 +114,7 @@ public class Session
 
     // Time of the packet or tick being handled
     private double now;
+    internal double Now => now;
     public readonly Random Random;
 
     // We send stabilized packets to the peer
@@ -342,7 +344,7 @@ public class Session
     internal void Schedule(double time, byte[] data, int channel) =>
         scheduled.Add((time, data, channel));
 
-    internal void Deliver(byte[] data, int length, int channel)
+    internal void Deliver(byte[] data, int length, int channel, double arrival)
     {
         // A raced copy of a reliable packet, it goes in order with the transport's copies
         if (length >= Wire.ReliableHeader && data[0] == Wire.Magic && data[1] == Wire.ReliableCopy)
@@ -375,16 +377,24 @@ public class Session
             return;
         }
 
-        engine.Transport.Deliver(Peer, data, length, channel);
+        DeliverGame(data, length, channel, false, arrival);
+    }
+
+    private void DeliverGame(byte[] data, int length, int channel, bool reliable, double arrival)
+    {
+        if (engine.Transport is ITimedDelivery timed)
+            timed.Deliver(Peer, data, length, channel, reliable, arrival);
+        else
+            engine.Transport.Deliver(Peer, data, length, channel);
     }
 
     // A reliable packet's turn came: ours (a probe) or the game's
-    internal void DeliverReliable(byte[] data, int channel)
+    internal void DeliverReliable(byte[] data, int channel, double arrival)
     {
         if (data.Length >= 2 && data[0] == Wire.Magic)
             OnPacket(data, data.Length, channel, now);
         else
-            engine.Transport.Deliver(Peer, data, data.Length, channel);
+            DeliverGame(data, data.Length, channel, true, arrival);
     }
 
     // Anything off with the reliable numbering, for the logs; empty when all is well

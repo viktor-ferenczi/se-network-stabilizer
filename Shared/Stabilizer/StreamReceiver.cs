@@ -110,7 +110,7 @@ internal class StreamReceiver
             {
                 // Without reordering a late packet is still worth delivering
                 Store(old, seq, sendMs, sendLocal, now, buffer, offset, length, false);
-                session.Deliver(old.Data, old.Length, channel);
+                session.Deliver(old.Data, old.Length, channel, old.Arrival);
                 return;
             }
 
@@ -348,7 +348,7 @@ internal class StreamReceiver
                     true
                 );
                 session.Stats.Recovered++;
-                session.Deliver(slot.Data, slot.Length, channel);
+                session.Deliver(slot.Data, slot.Length, channel, slot.Arrival);
                 continue;
             }
 
@@ -402,7 +402,10 @@ internal class StreamReceiver
             var slot = slots[next % Ring];
             if (slot.Used && slot.Seq == next && slot.Present)
             {
-                if (jitter && slot.Arrival > slot.SendLocal + basis + deadline)
+                if (
+                    now - slot.Arrival >= QueueLimits.StateMs
+                    || (jitter && slot.Arrival > slot.SendLocal + basis + deadline)
+                )
                 {
                     // Arrived later than the P99 plus the margin: lost for the game,
                     // but not on the wire
@@ -417,7 +420,7 @@ internal class StreamReceiver
 
                 Account(slot, slot.Arrivals, now);
                 stats.Delivered++;
-                session.Deliver(slot.Data, slot.Length, channel);
+                session.Deliver(slot.Data, slot.Length, channel, slot.Arrival);
                 next++;
                 continue;
             }

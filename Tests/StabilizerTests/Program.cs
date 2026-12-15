@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Shared.Network;
 using Shared.Stabilizer;
 using StabilizerTests;
 
@@ -21,6 +22,84 @@ void Check(bool ok, string what)
     if (!ok)
         failures++;
 }
+
+void CheckQueues()
+{
+    var ready = new ReadyQueue();
+    var failed = new HashSet<ulong>();
+    var frame = new byte[24];
+    var state = new ReadyQueue.Packet(1, frame, frame.Length, 0, false);
+    var reliable = new ReadyQueue.Packet(2, frame, frame.Length, 0, true);
+    ready.TryAdd(state);
+    ready.TryAdd(reliable);
+    ready.Expire(499, failed);
+    Check(ready.Count == 2, "an input younger than 500 ms survives");
+    ready.Expire(500, failed);
+    Check(
+        ready.Count == 1 && ready.Peek().Peer == 2 && failed.Count == 0,
+        "500 ms drops only stale state"
+    );
+    ready.Expire(10000, failed);
+    Check(
+        ready.Count == 0 && failed.SetEquals(new ulong[] { 2 }),
+        "10 s in the ready queue requires a reconnect"
+    );
+    for (int i = 0; i < 1800; i++)
+        ready.TryAdd(state);
+    ready.TryAdd(reliable);
+    ready.RemovePeer(1);
+    Check(
+        ready.Count == 1 && ready.Dequeue().Peer == 2 && ready.Bytes == 0,
+        "closing one peer removes only its unread packets"
+    );
+    for (int i = 0; i < QueueLimits.Packets; i++)
+        ready.TryAdd(reliable);
+    Check(
+        ready.Count == QueueLimits.Packets && !ready.TryAdd(reliable),
+        "ready queue has a packet cap"
+    );
+    ready.RemovePeer(2);
+    var large = new byte[1024 * 1024];
+    var big = new ReadyQueue.Packet(1, large, large.Length, 0, true);
+    for (int i = 0; i < QueueLimits.Bytes / large.Length; i++)
+        ready.TryAdd(big);
+    Check(ready.Bytes == QueueLimits.Bytes && !ready.TryAdd(state), "ready queue has a byte cap");
+
+    var sim = new Simulation(1);
+    var endpoint = new Endpoint(sim, 1) { Peer = new Endpoint(sim, 2) };
+    var engine = new StabilizerEngine(true, endpoint);
+    Session Fresh() => new Session(engine, 2, 1, new StabilizerSettings(), 0);
+    var session = Fresh();
+    var receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    receiver.OnTransport(2, frame, 0, frame.Length);
+    receiver.Tick(0);
+    receiver.Tick(9999);
+    Check(!session.NeedsReconnect && receiver.Held == 1, "reliable gap can recover before 10 s");
+    receiver.Tick(10000);
+    Check(session.NeedsReconnect, "10 s reliable gap requires a reconnect");
+    session = Fresh();
+    receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    for (uint i = 2; i < QueueLimits.Packets + 3; i++)
+        receiver.OnTransport(i, frame, 0, frame.Length);
+    Check(
+        session.NeedsReconnect && receiver.Held == QueueLimits.Packets,
+        "transport originals cannot bypass the reliable packet cap"
+    );
+    session = Fresh();
+    receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    for (uint i = 2; i < 19; i++)
+        receiver.OnTransport(i, large, 0, large.Length);
+    Check(
+        session.NeedsReconnect && receiver.Held == 16,
+        "a reliable gap cannot hold more than 16 MiB"
+    );
+}
+
+if (args.Length == 0)
+    CheckQueues();
 
 if (args.Length > 0 && args[0] == "udp")
     return UdpHarness.Run(args);

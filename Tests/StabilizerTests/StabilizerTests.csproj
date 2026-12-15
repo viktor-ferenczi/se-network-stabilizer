@@ -8,5 +8,6 @@
 
   <ItemGroup>
     <Compile Include="$(RepoRoot)Shared/Stabilizer/*.cs" />
+    <Compile Include="$(RepoRoot)Shared/Network/ReadyQueue.cs" />
   </ItemGroup>
 </Project>
