@@ -118,11 +118,10 @@ start, mode changes and statistics.
 The plugin drops unreliable state after 500 ms of local waiting. It limits
 playout holds to 450 ms and keeps at most 4,096 scheduled copies per peer.
 Each game channel can hold up to 4,096 unread packets or 16 MiB. The same
-limits apply
-to each peer and channel waiting for a missing reliable packet. Originals
-and redundant copies share this budget. If a reliable packet cannot fit or
-waits 10 seconds, the plugin closes that peer and reports a connection failure
-so the player can reconnect. Closing a peer clears its unread packets.
+limits apply to each peer and channel waiting for a missing reliable packet.
+Originals and redundant copies share this budget. If a reliable packet cannot
+fit or waits 10 seconds, the plugin closes that peer and reports a connection
+failure so the player can reconnect. Closing a peer clears its unread packets.
 
 ## Limitations
 

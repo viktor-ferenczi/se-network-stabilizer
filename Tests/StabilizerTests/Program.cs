@@ -78,6 +78,23 @@ void CheckQueues()
         copies.Stats.CopiesSent == 0 && copies.Schedule(500, 5, frame, frame.Length, 2),
         "a paused sender discards stale duplicates"
     );
+    var delayed = Fresh();
+    void Original(byte seq, double at)
+    {
+        var packet = new byte[Wire.ReliableHeader + 24];
+        packet[0] = Wire.Magic;
+        packet[1] = Wire.Reliable;
+        packet[2] = seq;
+        packet[Wire.ReliableHeader] = Wire.GamePacketMagic;
+        delayed.OnPacket(packet, packet.Length, 2, at);
+    }
+    Original(0, 0);
+    Original(2, 1);
+    Original(1, 10001);
+    Check(
+        delayed.NeedsReconnect && delayed.Stats.ReliableDelivered == 1,
+        "a late original cannot release an expired gap between ticks"
+    );
     var session = Fresh();
     var receiver = new ReliableReceiver(session, 2);
     receiver.OnTransport(0, frame, 0, frame.Length);
