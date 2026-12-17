@@ -126,7 +126,7 @@ void CheckQueues()
     }
     Original(0, 0);
     Original(2, 1);
-    Original(1, 10001);
+    Original(1, 60001);
     Check(
         delayed.NeedsReconnect && delayed.Stats.ReliableDelivered == 1,
         "a late original cannot release an expired gap between ticks"
@@ -136,10 +136,10 @@ void CheckQueues()
     receiver.OnTransport(0, frame, 0, frame.Length);
     receiver.OnTransport(2, frame, 0, frame.Length);
     receiver.Tick(0);
-    receiver.Tick(9999);
-    Check(!session.NeedsReconnect && receiver.Held == 1, "reliable gap can recover before 10 s");
-    receiver.Tick(10000);
-    Check(session.NeedsReconnect, "10 s reliable gap requires a reconnect");
+    receiver.Tick(59999);
+    Check(!session.NeedsReconnect && receiver.Held == 1, "reliable gap can recover before 60 s");
+    receiver.Tick(60000);
+    Check(session.NeedsReconnect, "60 s reliable gap requires a reconnect");
     session = Fresh();
     receiver = new ReliableReceiver(session, 2);
     receiver.OnTransport(0, frame, 0, frame.Length);
