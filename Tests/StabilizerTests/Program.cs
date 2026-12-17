@@ -92,14 +92,14 @@ void CheckQueues()
         var sync = Fresh();
         var raced = new ReliableReceiver(sync, 2);
         raced.OnCopy(unchecked(first - 1), frame, 0, frame.Length);
-        sync.Tick(8000);
+        sync.Tick(58000);
         raced.OnCopy(first + 2, frame, 0, frame.Length);
         raced.OnTransport(first, frame, 0, frame.Length);
-        raced.Tick(10001);
+        raced.Tick(60001);
         Check(!sync.NeedsReconnect && raced.Held == 1, $"sync at {first} drops only older copies");
-        sync.Tick(10002);
+        sync.Tick(60002);
         raced.OnTransport(first + 1, frame, 0, frame.Length);
-        raced.Tick(30000);
+        raced.Tick(80000);
         Check(
             !sync.NeedsReconnect && raced.Held == 0 && sync.Stats.ReliableDelivered == 3,
             $"sync at {first} retains future copies without a phantom gap"
