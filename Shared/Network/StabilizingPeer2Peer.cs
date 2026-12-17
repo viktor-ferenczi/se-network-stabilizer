@@ -281,8 +281,19 @@ public class StabilizingPeer2Peer : IMyPeer2Peer, IStabilizerTransport, ITimedDe
             const string reason = "Network Stabilizer reliable queue overflow or timeout";
             Common.Logger?.Warning($"{reason} for {peer}, closing session");
             CloseSession(peer);
-            QueueFailed?.Invoke(peer, reason);
+            RaiseQueueFailed(peer, reason);
         }
+    }
+
+    // The game unloads the session in its handler, so it has to run on the game
+    // thread like the Steam callbacks do, not on the network thread we are on
+    private void RaiseQueueFailed(ulong peer, string reason)
+    {
+        var game = Sandbox.MySandboxGame.Static;
+        if (game == null)
+            QueueFailed?.Invoke(peer, reason);
+        else
+            game.Invoke(() => QueueFailed?.Invoke(peer, reason), "NetworkStabilizer");
     }
 
     public void EndFrameProcessing() => Inner.EndFrameProcessing();

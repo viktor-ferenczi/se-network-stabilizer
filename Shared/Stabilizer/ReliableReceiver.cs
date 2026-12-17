@@ -63,7 +63,7 @@ internal class ReliableReceiver
 
     public void Tick(double now)
     {
-        if (now - oldest >= QueueLimits.ReliableMs)
+        if (now - oldest >= QueueLimits.ReliableGapMs)
             session.NeedsReconnect = true;
         if (!synced || held.Count == 0 || held.ContainsKey(next))
         {
@@ -152,7 +152,7 @@ internal class ReliableReceiver
 
     private void Accept(uint seq, byte[] buffer, int offset, int length, bool raced)
     {
-        if (session.Now - oldest >= QueueLimits.ReliableMs)
+        if (session.Now - oldest >= QueueLimits.ReliableGapMs)
             session.NeedsReconnect = true;
         if (session.NeedsReconnect)
             return;

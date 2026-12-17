@@ -122,7 +122,9 @@ limits apply to each peer and channel waiting for a missing reliable packet.
 Originals and redundant copies share this budget. If a reliable packet cannot
 fit, the plugin closes that peer and reports a connection failure. The 10-second
 deadline on unread reliable packets applies only after both peers confirm
-stabilization. A vanilla peer can wait through a long load or save within the
+stabilization. A missing reliable packet may hold back later ones for up to
+60 seconds while the transport resends it, unless the capacity limits are hit
+first. A vanilla peer can wait through a long load or save within the
 same capacity limits. Closing a peer clears its unread packets.
 
 ## Limitations

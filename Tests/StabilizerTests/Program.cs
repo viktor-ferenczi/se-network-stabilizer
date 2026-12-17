@@ -92,14 +92,14 @@ void CheckQueues()
         var sync = Fresh();
         var raced = new ReliableReceiver(sync, 2);
         raced.OnCopy(unchecked(first - 1), frame, 0, frame.Length);
-        sync.Tick(8000);
+        sync.Tick(58000);
         raced.OnCopy(first + 2, frame, 0, frame.Length);
         raced.OnTransport(first, frame, 0, frame.Length);
-        raced.Tick(10001);
+        raced.Tick(60001);
         Check(!sync.NeedsReconnect && raced.Held == 1, $"sync at {first} drops only older copies");
-        sync.Tick(10002);
+        sync.Tick(60002);
         raced.OnTransport(first + 1, frame, 0, frame.Length);
-        raced.Tick(30000);
+        raced.Tick(80000);
         Check(
             !sync.NeedsReconnect && raced.Held == 0 && sync.Stats.ReliableDelivered == 3,
             $"sync at {first} retains future copies without a phantom gap"
@@ -126,7 +126,7 @@ void CheckQueues()
     }
     Original(0, 0);
     Original(2, 1);
-    Original(1, 10001);
+    Original(1, 60001);
     Check(
         delayed.NeedsReconnect && delayed.Stats.ReliableDelivered == 1,
         "a late original cannot release an expired gap between ticks"
@@ -136,10 +136,10 @@ void CheckQueues()
     receiver.OnTransport(0, frame, 0, frame.Length);
     receiver.OnTransport(2, frame, 0, frame.Length);
     receiver.Tick(0);
-    receiver.Tick(9999);
-    Check(!session.NeedsReconnect && receiver.Held == 1, "reliable gap can recover before 10 s");
-    receiver.Tick(10000);
-    Check(session.NeedsReconnect, "10 s reliable gap requires a reconnect");
+    receiver.Tick(59999);
+    Check(!session.NeedsReconnect && receiver.Held == 1, "reliable gap can recover before 60 s");
+    receiver.Tick(60000);
+    Check(session.NeedsReconnect, "60 s reliable gap requires a reconnect");
     session = Fresh();
     receiver = new ReliableReceiver(session, 2);
     receiver.OnTransport(0, frame, 0, frame.Length);
