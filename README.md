@@ -124,7 +124,8 @@ fit, the plugin closes that peer and reports a connection failure. The 10-second
 deadline on unread reliable packets applies only after both peers confirm
 stabilization. A missing reliable packet may hold back later ones for up to
 60 seconds while the transport resends it, unless the capacity limits are hit
-first. A vanilla peer can wait through a long load or save within the
+first. The 10-second deadline starts when a held packet is released, so time spent
+behind a gap doesn't count. A vanilla peer can wait through a long load or save within the
 same capacity limits. Closing a peer clears its unread packets.
 
 ## Limitations

@@ -187,7 +187,9 @@ internal class ReliableReceiver
             stats.ReliableDelivered++;
             if (packet.Raced)
                 stats.ReliableRaced++;
-            session.DeliverReliable(packet.Data, channel, packet.Arrival);
+            // Its time to be read starts now: the wait behind the gap wasn't the
+            // game's, and it has its own limit
+            session.DeliverReliable(packet.Data, channel, session.Now);
         }
         if (start != next)
             RefreshOldest();

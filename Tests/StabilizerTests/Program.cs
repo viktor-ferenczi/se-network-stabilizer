@@ -12,6 +12,7 @@ using StabilizerTests;
 //   dotnet run --project Tests/StabilizerTests            all tests
 //   dotnet run --project Tests/StabilizerTests -- kalman   Kalman ratio sweep only
 //   dotnet run --project Tests/StabilizerTests -- trace    delay estimates over time
+//   dotnet run --project Tests/StabilizerTests -- load     a world load per setup and rate
 //   dotnet run --project Tests/StabilizerTests -- udp ...  real UDP traffic, see UdpHarness
 
 var failures = 0;
@@ -158,10 +159,65 @@ void CheckQueues()
         session.NeedsReconnect && receiver.Held == 16,
         "a reliable gap cannot hold more than 16 MiB"
     );
+
+    // SE-3301: packets that waited behind a gap for over 10 s, then got released
+    var unread = new ReadyQueueTransport();
+    session = new Session(new StabilizerEngine(false, unread), 2, 1, new StabilizerSettings(), 0);
+    void Released(byte seq, double at)
+    {
+        var packet = new byte[Wire.ReliableHeader + 24];
+        packet[0] = Wire.Magic;
+        packet[1] = Wire.Reliable;
+        packet[2] = seq;
+        packet[Wire.ReliableHeader] = Wire.GamePacketMagic;
+        session.OnPacket(packet, packet.Length, 2, at);
+        unread.Ready.Expire(at, unread.Failed);
+    }
+    Released(0, 0);
+    unread.Ready.Dequeue();
+    Released(2, 1);
+    Released(1, 20000);
+    Check(
+        unread.Failed.Count == 0 && unread.Ready.Count == 2,
+        "packets held behind a 20 s gap can still be read once it closes"
+    );
+    unread.Ready.Expire(29999, unread.Failed);
+    Check(unread.Failed.Count == 0, "the game has 10 s to read them from their release");
+    unread.Ready.Expire(30000, unread.Failed);
+    Check(unread.Failed.Contains(2), "released packets unread for 10 s require a reconnect");
 }
 
 if (args.Length == 0)
+{
     CheckQueues();
+    var load = WorldLoad.Run(new StabilizerSettings { Reliable = FeatureMode.On }, 100, 1);
+    Check(load.Closed == null && load.Read == load.Total, $"a world load over a slow link: {load}");
+}
+
+// SE-3301: a player's setups on a long lossy link, per rate of the transport
+if (args.Length > 0 && args[0] == "load")
+{
+    foreach (var rate in new double[] { 50, 100, 200, 400, 1000 })
+    foreach (
+        var (name, setup) in new (string, StabilizerSettings)[]
+        {
+            ("no plugin", null),
+            ("auto", new StabilizerSettings()),
+            (
+                "on, no duplicates",
+                new StabilizerSettings
+                {
+                    Fec = FeatureMode.On,
+                    Reliable = FeatureMode.On,
+                    Duplicate = FeatureMode.Off,
+                }
+            ),
+            ("no racing", new StabilizerSettings { Reliable = FeatureMode.Off }),
+        }
+    )
+        Console.WriteLine($"{rate, 5} KB/s  {name, -18} {WorldLoad.Run(setup, rate, 1)}");
+    return 0;
+}
 
 if (args.Length > 0 && args[0] == "udp")
     return UdpHarness.Run(args);
