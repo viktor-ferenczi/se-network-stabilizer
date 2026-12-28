@@ -160,6 +160,32 @@ void CheckQueues()
         "a reliable gap cannot hold more than 16 MiB"
     );
 
+    // SE-3301: a slow transport is still on its way to a packet that has no copy
+    session = Fresh();
+    receiver = new ReliableReceiver(session, 2);
+    receiver.OnTransport(0, frame, 0, frame.Length);
+    for (uint i = 1; i < 100; i++)
+        receiver.OnCopy(i, frame, 0, frame.Length);
+    for (uint i = 101; i < QueueLimits.Packets + 200; i++)
+        receiver.OnCopy(i, frame, 0, frame.Length);
+    Check(
+        !session.NeedsReconnect && receiver.Held == QueueLimits.Packets,
+        "copies over the packet cap are dropped while the transport still brings the packets"
+    );
+    for (uint i = 1; i < 100; i++)
+    {
+        session.Tick(i * 1000);
+        receiver.Tick(i * 1000);
+        receiver.OnTransport(i, frame, 0, frame.Length);
+    }
+    Check(!session.NeedsReconnect, "a gap can outlast 60 s while the transport delivers");
+    Check(session.Stats.ResendsAsked < 50, "a gap left to the transport isn't asked for again");
+    receiver.OnTransport(100, large, 0, large.Length);
+    Check(
+        !session.NeedsReconnect && receiver.Held == 0,
+        "the packet in turn is taken with the queue full"
+    );
+
     // SE-3301: packets that waited behind a gap for over 10 s, then got released
     var unread = new ReadyQueueTransport();
     session = new Session(new StabilizerEngine(false, unread), 2, 1, new StabilizerSettings(), 0);
@@ -192,6 +218,12 @@ if (args.Length == 0)
     CheckQueues();
     var load = WorldLoad.Run(new StabilizerSettings { Reliable = FeatureMode.On }, 100, 1);
     Check(load.Closed == null && load.Read == load.Total, $"a world load over a slow link: {load}");
+    var plain = WorldLoad.Run(null, 50, 1);
+    load = WorldLoad.Run(new StabilizerSettings(), 50, 1);
+    Check(
+        load.Closed == null && load.Read == load.Total && load.EndMs < plain.EndMs * 1.1,
+        $"a slower link does as well as without the plugin: {load} (without: {plain})"
+    );
 }
 
 // SE-3301: a player's setups on a long lossy link, per rate of the transport

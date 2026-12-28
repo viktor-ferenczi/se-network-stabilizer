@@ -20,6 +20,11 @@ internal class ReliableReceiver
     private const double ResendIntervalMs = 60;
     private const int MaxResend = 64;
 
+    // A gap the copies didn't fill in this time is left to the transport, asking on
+    // would only add to its queue. Asked again once the transport is silent this long.
+    private const double AskMs = 2000;
+    private const double SilentMs = 5000;
+
     private double oldest = double.NaN;
     private double gapSince = double.NaN;
     private double nextResend;
@@ -42,6 +47,11 @@ internal class ReliableReceiver
 
     // The transport delivers in order: a jump in its numbering is a packet it lost
     private uint lastTransport;
+    private double lastTransportAt = double.NegativeInfinity;
+
+    // The packet in turn, and since when it is
+    private uint turn;
+    private double turnSince;
     private int jumps;
     private string firstJump = "";
 
@@ -61,9 +71,17 @@ internal class ReliableReceiver
         return $"waiting for #{(synced ? next.ToString() : "the first")}, holding {held.Count} from #{lowest}{skips}";
     }
 
+    // The transport hasn't passed the packet in turn: it brings it now or later
+    private bool Coming => synced && (int)(lastTransport - next) <= 0;
+
+    // Waited too long: the time counts from the transport's last packet while it is
+    // still on its way to the one in turn, as a slow link without the plugin would wait
+    private bool Expired(double now) =>
+        now - (Coming ? Math.Max(oldest, lastTransportAt) : oldest) >= QueueLimits.ReliableGapMs;
+
     public void Tick(double now)
     {
-        if (now - oldest >= QueueLimits.ReliableGapMs)
+        if (Expired(now))
             session.NeedsReconnect = true;
         if (!synced || held.Count == 0 || held.ContainsKey(next))
         {
@@ -77,7 +95,15 @@ internal class ReliableReceiver
         {
             gapSince = now;
             nextResend = now + session.Settings.FecWindowMs + 10;
+            turnSince = now;
         }
+        if (turn != next)
+        {
+            turn = next;
+            turnSince = now;
+        }
+        if (Coming && now - turnSince >= AskMs && now - lastTransportAt < SilentMs)
+            return;
         if (session.NeedsReconnect || now < nextResend)
             return;
         nextResend = now + ResendIntervalMs;
@@ -111,8 +137,12 @@ internal class ReliableReceiver
             if (jumps++ == 0)
                 firstJump = $"({lastTransport} -> {seq})";
         }
+        // Checked before this packet counts as the transport's progress
+        if (Expired(session.Now))
+            session.NeedsReconnect = true;
         if ((int)(seq - lastTransport) > 0)
             lastTransport = seq;
+        lastTransportAt = session.Now;
 
         Accept(seq, buffer, offset, length, false);
     }
@@ -152,7 +182,7 @@ internal class ReliableReceiver
 
     private void Accept(uint seq, byte[] buffer, int offset, int length, bool raced)
     {
-        if (session.Now - oldest >= QueueLimits.ReliableGapMs)
+        if (Expired(session.Now))
             session.NeedsReconnect = true;
         if (session.NeedsReconnect)
             return;
@@ -161,9 +191,15 @@ internal class ReliableReceiver
             stats.ReliableDuplicates++;
         else
         {
-            if (held.Count >= QueueLimits.Packets || length > QueueLimits.Bytes - heldBytes)
+            // The packet in turn always fits, it doesn't stay
+            if (
+                (!synced || seq != next)
+                && (held.Count >= QueueLimits.Packets || length > QueueLimits.Bytes - heldBytes)
+            )
             {
-                session.NeedsReconnect = true;
+                // No room for a copy: the transport still brings the packet
+                if (!raced || !Coming)
+                    session.NeedsReconnect = true;
                 return;
             }
             heldBytes += length;
