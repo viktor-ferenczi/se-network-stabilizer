@@ -295,7 +295,7 @@ def setup(client: bool = True) -> None:
     # Magnetar config folder: a hub snapshot with only our dev folders
     if not (DS_CONFIG / "Sources/Hubs").exists():
         seed = magnetar_seed()
-        log(f"Magnetar hub snapshot and plugin builds from {seed}")
+        log(f"Magnetar Hub snapshot and plugin builds from {seed}")
         (DS_CONFIG / "Sources").mkdir(parents=True, exist_ok=True)
         shutil.copy2(seed / "Sources/sources.xml", DS_CONFIG / "Sources/sources.xml")
         shutil.copytree(seed / "Sources/Hubs", DS_CONFIG / "Sources/Hubs")
